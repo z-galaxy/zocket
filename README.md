@@ -23,6 +23,8 @@ makes these calls on std's types, as safe functions:
   whether the kernel dropped any of them.
 * [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
   to the socket at an address, such as that of a service manager.
+* [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
+  process.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with
 [`WouldBlock`](std::io::ErrorKind::WouldBlock) if the socket isn't ready, and it is for the caller
