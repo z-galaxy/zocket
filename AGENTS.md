@@ -59,6 +59,46 @@ cargo doc --target x86_64-apple-darwin
 cargo doc --target x86_64-unknown-freebsd
 ```
 
+## Architecture Overview
+
+```
+src/
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs.
+│                          # On Linux and Android, the type of a socket, which reads and the
+│                          # credentials of a peer look at
+├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
+├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
+├── control.rs             # The control messages: their buffer, written for a send and read after
+│                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
+├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
+│                          # set_pass_credentials
+├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
+├── tests.rs               # The unit tests, on sockets of the test process
+└── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
+                           # of a peer
+tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
+                           # open FDs of the process
+tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
+```
+
+A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
+and pidfds too, and a send takes no more FDs than that, so a read never drops FDs for want of room.
+Each FD that a read hands out is close-on-exec: `MSG_CMSG_CLOEXEC` makes it so where the platform
+has it, and `fcntl` otherwise, right after the read. Where the kernel drops some of the FDs, as
+Linux does those beyond the limit of open FDs of the process, a read hands out those before the
+first that it dropped, closes the rest and sets `Received::control_truncated`: the FDs that it
+hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
+read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
+where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
+raise `SIGPIPE`. On Linux, a read on a stream socket whose peer closed with bytes of ours unread
+fails with `ECONNRESET` once it has read what the peer sent, which `recvmsg` takes for the end of
+the input.
+
+Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
+process has open, so it is the only one of its file: each file is a binary of its own, which runs
+in a process of its own.
+
 ## Development Guidelines
 
 - **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink and zoter.
