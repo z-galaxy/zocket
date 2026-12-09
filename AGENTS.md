@@ -1,0 +1,121 @@
+# AGENTS.md
+
+This file provides guidance to AI coding agents when working with code in this repository.
+
+For contribution conventions — commit-message format, atomic commits, code layout, and
+more — follow the guidelines in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Project Overview
+
+zocket passes file descriptors and credentials over unix sockets: `recvmsg` and `sendmsg` read and
+write bytes along with the file descriptors that go with them, `sendmsg_to` sends a datagram to an
+address, the sends with credentials pass those of the sender along on Linux and FreeBSD, and
+`peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
+that in a way of their own; zocket is the one implementation that they share.
+
+Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
+makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
+`WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
+on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and builds on unix only:
+elsewhere it builds nothing.
+
+It is a single crate at the repository root — not a workspace.
+
+## Common Development Commands
+
+```bash
+# Test suite
+cargo test
+
+# Tests on 32-bit Linux, which needs a C library for 32 bits (gcc-multilib on Debian and Ubuntu),
+# and on musl: the layout of the control messages differs on each
+cargo test --target i686-unknown-linux-gnu
+cargo test --target x86_64-unknown-linux-musl
+
+# Format code (requires nightly)
+cargo +nightly fmt --all
+
+# Lint with clippy
+cargo clippy --all-targets -- -D warnings
+
+# Lint the builds for the other platforms, as CI does: each passes flags of its own to the calls,
+# and tells the credentials of a peer its own way. On Windows and WASI, the crate builds nothing.
+for target in i686-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-linux-android \
+    x86_64-apple-darwin aarch64-apple-ios x86_64-unknown-freebsd x86_64-unknown-netbsd \
+    x86_64-unknown-illumos x86_64-pc-solaris x86_64-unknown-redox x86_64-unknown-fuchsia \
+    x86_64-pc-windows-gnu wasm32-wasip2; do
+    cargo clippy --all-targets --target "$target" -- -D warnings
+done
+
+# Lint the builds for the platforms that rustup has no std for, with one built from source (needs
+# nightly, with its rust-src and clippy components)
+for target in x86_64-unknown-openbsd x86_64-unknown-dragonfly x86_64-unknown-haiku; do
+    cargo +nightly clippy -Z build-std --all-targets --target "$target" -- -D warnings
+done
+
+# Documentation, which differs between the platforms that docs.rs builds it for
+cargo doc
+cargo doc --target x86_64-apple-darwin
+cargo doc --target x86_64-unknown-freebsd
+```
+
+## Architecture Overview
+
+```
+src/
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs.
+│                          # On Linux and Android, the type of a socket, which reads and the
+│                          # credentials of a peer look at
+├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
+├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
+├── control.rs             # The control messages: their buffer, written for a send and read after
+│                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
+├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
+│                          # set_pass_credentials
+├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
+├── tests.rs               # The unit tests, on sockets of the test process
+└── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
+                           # of a peer
+tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
+                           # open FDs of the process
+tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
+```
+
+A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
+and pidfds too, and a send takes no more FDs than that, so a read never drops FDs for want of room.
+Each FD that a read hands out is close-on-exec: `MSG_CMSG_CLOEXEC` makes it so where the platform
+has it, and `fcntl` otherwise, right after the read. Where the kernel drops some of the FDs, as
+Linux does those beyond the limit of open FDs of the process, a read hands out those before the
+first that it dropped, closes the rest and sets `Received::control_truncated`: the FDs that it
+hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
+read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
+where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
+raise `SIGPIPE`. On Linux, a read on a stream socket whose peer closed with bytes of ours unread
+fails with `ECONNRESET` once it has read what the peer sent, which `recvmsg` takes for the end of
+the input.
+
+Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
+process has open, so it is the only one of its file: each file is a binary of its own, which runs
+in a process of its own.
+
+## Development Guidelines
+
+- **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink and zoter.
+- **Commit style**: Emoji prefix only, no package prefix — this is a single crate (e.g.,
+  "🐛 Close the file descriptors after one that the kernel dropped").
+- **Changelog**: `CHANGELOG.md` is managed by [release-plz] — do **not** hand-edit it. Write a
+  good commit message and release-plz will generate the entry at release time.
+- **Changelog-skip trailer**: end a commit message with a `Changelog: skip` git trailer to keep it
+  out of the user-facing changelog (use for AI-workflow artifacts such as design docs and
+  implementation plans).
+- **Line length**: 100 chars, in code and docs alike.
+- **API**: about sockets alone. Anything else goes elsewhere, or the crate's name goes with it.
+- **`unsafe`**: each block as small as it can be, with a `// SAFETY:` comment on why what it needs
+  holds. The control messages are written and read in `control.rs` alone.
+- **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS and
+  FreeBSD, and lints the builds for the other unix platforms, which nothing runs: check a change to
+  what one of those does against its kernel's sources or manual pages.
+- **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink and zoter.
+
+[release-plz]: https://release-plz.ieni.dev/
