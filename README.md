@@ -27,8 +27,8 @@ makes these calls on std's types, as safe functions:
   process.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with
-[`WouldBlock`](std::io::ErrorKind::WouldBlock) if the socket isn't ready, and it is for the caller
-to wait until it is, with whatever async runtime it runs on, if any.
+[`WouldBlock`] if the socket isn't ready, and it is for the caller to wait until it is, with
+whatever async runtime it runs on, if any.
 
 zocket builds on unix only: elsewhere, it builds nothing.
 
@@ -52,3 +52,9 @@ assert_eq!(&buffer[..received.len], b"hello");
 assert_eq!(received.fds.len(), 1);
 # Ok::<(), std::io::Error>(())
 ```
+
+[`recvmsg`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg.html
+[`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
+[`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
+[`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html
+[`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock
