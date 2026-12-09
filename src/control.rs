@@ -11,7 +11,7 @@ use libc::{c_int, c_uint, cmsghdr};
 
 use crate::MAX_FDS;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::credentials::Credentials;
+use crate::{Gid, Pid, Uid, credentials::Credentials};
 
 /// Writes the control messages of a send, of `fds` and of the credentials, to the start of
 /// `buffer`: how many bytes of it they take, which is 0 for none.
@@ -85,10 +85,11 @@ pub(crate) fn write<const N: usize>(
         #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Some(credentials) = credentials {
             let ucred = libc::ucred {
-                // The caller checks that the credentials have a process ID.
-                pid: credentials.pid.unwrap_or(0) as libc::pid_t,
-                uid: credentials.uid,
-                gid: credentials.gid,
+                // The caller checks that the credentials have a process ID, and a `pid_t` holds any
+                // `Pid`.
+                pid: credentials.pid.map_or(0, |pid| pid.as_raw() as libc::pid_t),
+                uid: credentials.uid.as_raw(),
+                gid: credentials.gid.as_raw(),
             };
             // SAFETY: The payload has room for a `ucred`.
             unsafe { data.cast::<libc::ucred>().write_unaligned(ucred) };
@@ -179,10 +180,10 @@ pub(crate) unsafe fn read(msg: &libc::msghdr) -> Read {
                 let ucred = unsafe { data.cast::<libc::ucred>().read_unaligned() };
                 read.credentials = Some(Credentials {
                     // The kernel gives 0 for a process that has no ID in the PID namespace of
-                    // the receiver.
-                    pid: u32::try_from(ucred.pid).ok().filter(|&pid| pid != 0),
-                    uid: ucred.uid,
-                    gid: ucred.gid,
+                    // the receiver, which `Pid::from_raw` takes for none.
+                    pid: u32::try_from(ucred.pid).ok().and_then(Pid::from_raw),
+                    uid: Uid::from_raw(ucred.uid),
+                    gid: Gid::from_raw(ucred.gid),
                 });
             }
             // A file descriptor of the process, or of the thread, of the sender, which the kernel

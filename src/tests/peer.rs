@@ -29,13 +29,17 @@ fn credentials_of_a_peer() {
 
     // SAFETY: The calls have no preconditions.
     let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-    assert_eq!(credentials.uid, uid);
-    assert_eq!(credentials.gid, gid);
+    assert_eq!(credentials.uid.as_raw(), uid);
+    assert_eq!(credentials.gid.as_raw(), gid);
     #[cfg(not(target_os = "dragonfly"))]
-    assert_eq!(credentials.pid, Some(std::process::id()));
+    assert_eq!(
+        credentials.pid.map(|pid| pid.as_raw()),
+        Some(std::process::id())
+    );
     #[cfg(target_os = "linux")]
     {
-        let mut groups = credentials.groups.unwrap();
+        let groups = credentials.groups.unwrap().into_iter();
+        let mut groups: Vec<_> = groups.map(|gid| gid.as_raw()).collect();
         groups.sort_unstable();
         assert_eq!(groups, own_groups());
     }
@@ -55,10 +59,13 @@ fn credentials_of_a_peer_that_closed_its_end() {
 
     // SAFETY: The calls have no preconditions.
     let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-    assert_eq!(credentials.uid, uid);
-    assert_eq!(credentials.gid, gid);
+    assert_eq!(credentials.uid.as_raw(), uid);
+    assert_eq!(credentials.gid.as_raw(), gid);
     #[cfg(not(any(target_vendor = "apple", target_os = "dragonfly")))]
-    assert_eq!(credentials.pid, Some(std::process::id()));
+    assert_eq!(
+        credentials.pid.map(|pid| pid.as_raw()),
+        Some(std::process::id())
+    );
     #[cfg(target_vendor = "apple")]
     assert_eq!(credentials.pid, None);
 }
