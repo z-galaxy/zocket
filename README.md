@@ -28,8 +28,8 @@ makes these calls on std's types, as safe functions:
 * [`socket_type`] tells the type of a socket, and on Linux and Android [`socket_domain`] tells its
   domain and [`is_listening`] whether it is listening: checks for a socket that another process
   passes, such as a service manager.
-* On Linux and Android, [`connect_nonblocking`] connects to a unix socket without waiting for the
-  listener to accept the connection, so a listener that has stopped accepting can't block the
+* [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
+  the listener to accept the connection, so a listener that has stopped accepting can't block the
   caller.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with

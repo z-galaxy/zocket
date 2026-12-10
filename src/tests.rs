@@ -13,7 +13,6 @@ use std::{
 
 use crate::{MAX_FDS, recvmsg, sendmsg, sendmsg_to};
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 mod connect;
 mod options;
 mod peer;

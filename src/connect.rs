@@ -14,19 +14,31 @@ use crate::address;
 /// Connects a new non-blocking unix stream socket to `address`, without waiting for the listener
 /// to accept the connection.
 ///
-/// The socket is close-on-exec, and this makes one attempt to connect it. If the listener's accept
+/// Like the sockets that std makes, the socket is close-on-exec, and on Apple's platforms, FreeBSD,
+/// NetBSD and DragonFly it has `SO_NOSIGPIPE` set, so that a write to it once its peer has gone
+/// fails rather than raise `SIGPIPE`. The returned stream stays non-blocking;
+/// [`UnixStream::set_nonblocking`] changes that.
+///
+/// This makes one attempt to connect the socket. On Linux and Android, if the listener's accept
 /// queue is full, this fails at once with [`io::ErrorKind::WouldBlock`], where
 /// [`UnixStream::connect_addr`] would wait. So a listener that no longer accepts connections, such
-/// as a hung one, can't block the caller. The returned stream stays non-blocking;
-/// [`UnixStream::set_nonblocking`] changes that.
+/// as a hung one, can't block the caller. The BSDs and Apple's platforms refuse a connection to a
+/// listener whose queue is full, blocking or not.
+///
+/// A connection that the platform can't make at once, which `connect(2)` leaves under way on a
+/// non-blocking socket (`EINPROGRESS`), is under way when this returns: the stream turns writable
+/// once the connection is made or has failed, and [`UnixStream::take_error`] then tells if it
+/// failed. Linux, Android, FreeBSD and Apple's platforms make a connection to a unix socket at
+/// once, or fail it.
 ///
 /// # Errors
 ///
 /// The error of the call, such as one of these kinds:
 ///
-/// * [`io::ErrorKind::WouldBlock`] if the listener's accept queue is full.
+/// * [`io::ErrorKind::WouldBlock`] if the listener's accept queue is full, on Linux and Android.
 /// * [`io::ErrorKind::ConnectionRefused`] if no one listens on the socket at `address`, or no
-///   socket has its abstract name.
+///   socket has its abstract name, or, on the BSDs and Apple's platforms, the listener's accept
+///   queue is full.
 /// * [`io::ErrorKind::NotFound`] if no file exists at its path.
 ///
 /// Or an [`io::ErrorKind::InvalidInput`] error if `address` is unnamed, or its path is too long to
@@ -55,25 +67,94 @@ use crate::address;
 /// ```
 pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<UnixStream> {
     let (addr, len) = address::sockaddr_un(address)?;
-    // SAFETY: The call has no preconditions.
-    let fd = unsafe {
-        libc::socket(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            0,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: The call opened `fd` for this process, and nothing else owns it.
-    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    let socket = socket()?;
     // SAFETY: `addr` is an address of `len` bytes, which the call reads, and `socket` stays open
     // for as long as the call lasts.
     let ret = unsafe { libc::connect(socket.as_raw_fd(), ptr::from_ref(&addr).cast(), len) };
     if ret < 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        // The connection is under way, and the socket is what the caller waits on for it.
+        if error.raw_os_error() != Some(libc::EINPROGRESS) {
+            return Err(error);
+        }
     }
 
-    Ok(UnixStream::from(socket))
+    Ok(socket)
 }
+
+/// A new unix stream socket, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set where
+/// std sets it on the sockets that it makes.
+fn socket() -> io::Result<UnixStream> {
+    // SAFETY: The call has no preconditions.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: The call opened `fd` for this process, and nothing else owns it.
+    let socket = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    if TYPE_FLAGS == 0 {
+        // SAFETY: `socket` is open, and the call changes its flags alone, of which a new socket
+        // has none to keep.
+        let ret = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        if ret < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        socket.set_nonblocking(true)?;
+    }
+
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        let on: libc::c_int = 1;
+        // SAFETY: `SO_NOSIGPIPE` reads an `int` from where the call points, which `on` is, and
+        // `socket` stays open for as long as the call lasts.
+        let ret = unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NOSIGPIPE,
+                ptr::from_ref(&on).cast(),
+                size_of_val(&on) as libc::socklen_t,
+            )
+        };
+        if ret < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+
+    Ok(socket)
+}
+
+/// The flags of the type of a socket that make it non-blocking and close-on-exec as it is made, on
+/// the platforms where std makes its sockets close-on-exec so and libc has both flags.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "illumos",
+    target_os = "solaris",
+    target_os = "hurd",
+    target_os = "cygwin",
+))]
+const TYPE_FLAGS: libc::c_int = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+/// None elsewhere, where the socket is made close-on-exec and non-blocking once it is made.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "illumos",
+    target_os = "solaris",
+    target_os = "hurd",
+    target_os = "cygwin",
+)))]
+const TYPE_FLAGS: libc::c_int = 0;

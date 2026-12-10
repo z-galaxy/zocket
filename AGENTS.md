@@ -13,9 +13,10 @@ address, the sends with credentials pass those of the sender along on Linux and 
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
 that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
 the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
-Android, `connect_nonblocking` connects to a unix socket without waiting for the listener to accept
-the connection, which busd uses to tell a stale socket file from one that another bus listens on.
+whether it is listening: busd checks these of the socket that systemd passes it.
+`connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
+connection, which busd uses to tell a stale socket file from one that another bus listens on, and
+zruntime to connect its async unix streams.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -79,8 +80,7 @@ src/
 │                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect.rs             # [Linux, Android] connect_nonblocking: a connection that waits for no
-│                          # listener
+├── connect.rs             # connect_nonblocking: a connection that waits for no listener
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
@@ -105,7 +105,10 @@ where the platform has it, so that a send to a peer that is gone fails with `EPI
 raise `SIGPIPE`. A send of no FDs is a write of a socket of any domain, which zbus makes on its TCP
 sockets for that flag, so nothing in a send may take the socket for a unix one. On Linux, a read on
 a stream socket whose peer closed with bytes of ours unread fails with `ECONNRESET` once it has read
-what the peer sent, which `recvmsg` takes for the end of the input.
+what the peer sent, which `recvmsg` takes for the end of the input. `connect_nonblocking` makes its
+socket as std makes its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands
+out a connection that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as
+it does a send that would block.
 
 Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
 process has open, so it is the only one of its file: each file is a binary of its own, which runs
@@ -113,7 +116,7 @@ in a process of its own.
 
 ## Development Guidelines
 
-- **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink and zoter.
+- **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink, zoter and zruntime.
 - **Commit style**: Emoji prefix only, no package prefix — this is a single crate (e.g.,
   "🐛 Close the file descriptors after one that the kernel dropped").
 - **Changelog**: `CHANGELOG.md` is managed by [release-plz] — do **not** hand-edit it. Write a
@@ -128,6 +131,7 @@ in a process of its own.
 - **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS and
   FreeBSD, and lints the builds for the other unix platforms, which nothing runs: check a change to
   what one of those does against its kernel's sources or manual pages.
-- **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink and zoter.
+- **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink, zoter and
+  zruntime.
 
 [release-plz]: https://release-plz.ieni.dev/

@@ -6,9 +6,7 @@
 #![deny(missing_docs, rust_2018_idioms)]
 
 mod address;
-#[cfg(any(target_os = "linux", target_os = "android"))]
 mod connect;
-#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use connect::connect_nonblocking;
 mod control;
 #[cfg(any(target_os = "linux", target_os = "android"))]
