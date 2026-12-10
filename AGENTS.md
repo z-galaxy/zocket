@@ -11,7 +11,9 @@ zocket passes file descriptors and credentials over unix sockets: `recvmsg` and 
 write bytes along with the file descriptors that go with them, `sendmsg_to` sends a datagram to an
 address, the sends with credentials pass those of the sender along on Linux and FreeBSD, and
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
-that in a way of their own; zocket is the one implementation that they share.
+that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
+the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
+whether it is listening: busd checks these of the socket that systemd passes it.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -63,9 +65,7 @@ cargo doc --target x86_64-unknown-freebsd
 
 ```
 src/
-├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs.
-│                          # On Linux and Android, the type of a socket, which reads and the
-│                          # credentials of a peer look at
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -73,10 +73,13 @@ src/
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
 │                          # set_pass_credentials
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
+│                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
 ├── tests.rs               # The unit tests, on sockets of the test process
+├── tests/options.rs       # Those of the options of a socket
 └── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
                            # of a peer
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of

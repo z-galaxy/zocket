@@ -13,6 +13,10 @@ mod credentials;
 pub use credentials::{Credentials, set_pass_credentials};
 mod ids;
 pub use ids::{Gid, Pid, Uid};
+mod options;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use options::{Domain, is_listening, socket_domain};
+pub use options::{SocketType, socket_type};
 mod peer;
 pub use peer::{PeerCredentials, peer_credentials};
 mod recv;
@@ -29,28 +33,6 @@ pub use send::{sendmsg, sendmsg_to};
 /// Linux passes no more than 253 along with one send, and a read takes those of one send at most,
 /// so they always fit there.
 pub const MAX_FDS: usize = 1024;
-
-/// The type of the socket `socket` (`SO_TYPE`), such as `SOCK_STREAM`, unless the call fails.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn socket_type(socket: std::os::fd::BorrowedFd<'_>) -> Option<libc::c_int> {
-    use std::os::fd::AsRawFd;
-
-    let mut kind: libc::c_int = 0;
-    let mut len = size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: `kind` has room for the `len` bytes that the call writes at most, and `socket` stays
-    // open for as long as the call lasts.
-    let ret = unsafe {
-        libc::getsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_TYPE,
-            std::ptr::from_mut(&mut kind).cast(),
-            &mut len,
-        )
-    };
-
-    (ret == 0).then_some(kind)
-}
 
 #[cfg(test)]
 mod tests;

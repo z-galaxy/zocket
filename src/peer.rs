@@ -90,7 +90,8 @@ mod imp {
 
     #[cfg(target_os = "linux")]
     use super::{FromRawFd, OwnedFd};
-    use super::{Gid, PeerCredentials, Uid, getsockopt, pid};
+    use super::{Gid, PeerCredentials, Uid, pid};
+    use crate::{SocketType, options::getsockopt};
 
     pub(super) fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
         // SAFETY: The option is a `ucred`, a struct of integers.
@@ -117,8 +118,8 @@ mod imp {
     /// has it: `ENOTCONN` for a socket that connects to its peer, such as a stream socket, which
     /// isn't connected then, and `EINVAL` for a socket of datagrams.
     fn no_peer(socket: BorrowedFd<'_>) -> io::Error {
-        let errno = match crate::socket_type(socket) {
-            Some(libc::SOCK_STREAM | libc::SOCK_SEQPACKET) => libc::ENOTCONN,
+        let errno = match crate::socket_type(socket).ok() {
+            Some(SocketType::STREAM | SocketType::SEQPACKET) => libc::ENOTCONN,
             _ => libc::EINVAL,
         };
 
@@ -301,7 +302,7 @@ mod imp {
     #[cfg(target_vendor = "apple")]
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `pid_t`.
-        match unsafe { super::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERPID) } {
+        match unsafe { crate::options::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERPID) } {
             Ok(pid) => Ok(super::pid(pid)),
             // The socket tells the process of its peer only while it is connected to it, whereas
             // `getpeereid(3)` tells the user and the group from what the socket kept of them.
@@ -315,7 +316,7 @@ mod imp {
         // SAFETY: The option is an `xucred`, a struct of integers and of a union of an integer and
         // a pointer, which is never read as one.
         let xucred: libc::xucred =
-            unsafe { super::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERCRED) }?;
+            unsafe { crate::options::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERCRED) }?;
         if xucred.cr_version != libc::XUCRED_VERSION {
             return Ok(None);
         }
@@ -336,7 +337,8 @@ mod imp {
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // NetBSD has no name for the level of the options of unix sockets, which is 0.
         // SAFETY: The option is an `unpcbid`, a struct of integers.
-        let unpcbid: libc::unpcbid = unsafe { super::getsockopt(socket, 0, libc::LOCAL_PEEREID) }?;
+        let unpcbid: libc::unpcbid =
+            unsafe { crate::options::getsockopt(socket, 0, libc::LOCAL_PEEREID) }?;
 
         Ok(super::pid(unpcbid.unp_pid))
     }
@@ -345,7 +347,7 @@ mod imp {
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `sockpeercred`, a struct of integers.
         let cred: libc::sockpeercred =
-            unsafe { super::getsockopt(socket, libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
+            unsafe { crate::options::getsockopt(socket, libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
 
         Ok(super::pid(cred.pid))
     }
@@ -401,49 +403,6 @@ mod imp {
 ))]
 fn pid(pid: libc::pid_t) -> Option<Pid> {
     u32::try_from(pid).ok().and_then(Pid::from_raw)
-}
-
-/// The value of the option `name` at `level` of `socket`.
-///
-/// # Safety
-///
-/// `T` has to be the type of the option, or one that holds more of it than the kernel writes, of
-/// which any bytes, zeroes included, are a valid value.
-#[cfg(any(
-    target_os = "linux",
-    target_os = "android",
-    target_vendor = "apple",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-))]
-unsafe fn getsockopt<T>(
-    socket: std::os::fd::BorrowedFd<'_>,
-    level: libc::c_int,
-    name: libc::c_int,
-) -> io::Result<T> {
-    use std::{mem::MaybeUninit, os::fd::AsRawFd};
-
-    let mut value = MaybeUninit::<T>::zeroed();
-    let mut len = size_of::<T>() as libc::socklen_t;
-    // SAFETY: `value` has room for the `len` bytes that the call writes at most, and `socket` stays
-    // open for as long as the call lasts.
-    let ret = unsafe {
-        libc::getsockopt(
-            socket.as_raw_fd(),
-            level,
-            name,
-            value.as_mut_ptr().cast(),
-            &mut len,
-        )
-    };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    // SAFETY: `value` was zeroed, the kernel wrote a `T` over it, or part of one, and the caller
-    // makes sure that any bytes make a valid `T`.
-    Ok(unsafe { value.assume_init() })
 }
 
 /// The effective IDs of the user and of the group of the peer of `socket`, from `getpeereid(3)`.
