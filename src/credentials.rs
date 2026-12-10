@@ -6,6 +6,8 @@ use std::{
     ptr,
 };
 
+use crate::{Gid, Pid, Uid};
+
 /// The credentials of a process, as they go along with a message over a unix socket on Linux and
 /// Android: see [`Received::credentials`](crate::Received::credentials) and
 /// [`sendmsg_with_credentials`](crate::sendmsg_with_credentials).
@@ -14,11 +16,11 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Credentials {
     /// The ID of the process, if it has one in the PID namespace of the receiver.
-    pub pid: Option<u32>,
+    pub pid: Option<Pid>,
     /// The ID of the user.
-    pub uid: u32,
+    pub uid: Uid,
     /// The ID of the group.
-    pub gid: u32,
+    pub gid: Gid,
 }
 
 /// Sets whether the unix socket `socket` receives the credentials of the process that sent each

@@ -73,6 +73,8 @@ src/
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
 │                          # set_pass_credentials
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
+│                          # credentials hold
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
 ├── tests.rs               # The unit tests, on sockets of the test process
 └── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials

@@ -4,6 +4,8 @@
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::{io, os::fd::AsFd};
 
+use crate::{Gid, Pid, Uid};
+
 /// The credentials of the peer of the unix socket `socket`: those that the process at the other end
 /// had as it connected, or as it made the pair of sockets.
 ///
@@ -46,7 +48,7 @@ use std::{io, os::fd::AsFd};
 /// let credentials = zocket::peer_credentials(&socket)?;
 /// // The peer is this process, which made the pair.
 /// if let Some(pid) = credentials.pid {
-///     assert_eq!(pid, std::process::id());
+///     assert_eq!(pid.as_raw(), std::process::id());
 /// }
 /// # }
 /// # Ok::<(), std::io::Error>(())
@@ -60,12 +62,12 @@ pub fn peer_credentials(socket: impl AsFd) -> io::Result<PeerCredentials> {
 #[non_exhaustive]
 pub struct PeerCredentials {
     /// The effective ID of the user.
-    pub uid: u32,
+    pub uid: Uid,
     /// The effective ID of the group.
-    pub gid: u32,
+    pub gid: Gid,
     /// The ID of the process, where the platform tells it, and the process has one in the PID
     /// namespace of the caller. Apple's platforms tell it only until the peer closes its end.
-    pub pid: Option<u32>,
+    pub pid: Option<Pid>,
     /// A file descriptor of the process (a pidfd), from Linux 6.5 on, where the kernel has one to
     /// give: before Linux 6.16, it has none for a process that has exited.
     ///
@@ -79,7 +81,7 @@ pub struct PeerCredentials {
     ///
     /// This field is only available on Linux.
     #[cfg(target_os = "linux")]
-    pub groups: Option<Vec<u32>>,
+    pub groups: Option<Vec<Gid>>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -88,7 +90,7 @@ mod imp {
 
     #[cfg(target_os = "linux")]
     use super::{FromRawFd, OwnedFd};
-    use super::{PeerCredentials, getsockopt, pid};
+    use super::{Gid, PeerCredentials, Uid, getsockopt, pid};
 
     pub(super) fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
         // SAFETY: The option is a `ucred`, a struct of integers.
@@ -101,8 +103,8 @@ mod imp {
         }
 
         Ok(PeerCredentials {
-            uid: ucred.uid,
-            gid: ucred.gid,
+            uid: Uid::from_raw(ucred.uid),
+            gid: Gid::from_raw(ucred.gid),
             pid: pid(ucred.pid),
             #[cfg(target_os = "linux")]
             pidfd: peer_pidfd(socket)?,
@@ -154,7 +156,7 @@ mod imp {
     /// their size: the lookup allocates once, and not at all for a peer with no supplementary
     /// groups. Only a peer with more groups than the buffer holds gets a buffer on the heap.
     #[cfg(target_os = "linux")]
-    fn peer_groups(socket: BorrowedFd<'_>) -> io::Result<Option<Vec<u32>>> {
+    fn peer_groups(socket: BorrowedFd<'_>) -> io::Result<Option<Vec<Gid>>> {
         let mut buffer = [0; STACK_GROUPS];
         let count = match read_peer_groups(socket, &mut buffer) {
             Ok(count) => count,
@@ -165,20 +167,22 @@ mod imp {
             return peer_groups_on_heap(socket, count).map(Some);
         }
 
-        Ok(Some(buffer[..count].to_vec()))
+        Ok(Some(
+            buffer[..count].iter().copied().map(Gid::from_raw).collect(),
+        ))
     }
 
     /// The supplementary groups of the process of the peer of `socket`, read into a buffer on the
     /// heap with room for `count` groups, which grows until they all fit.
     #[cfg(target_os = "linux")]
-    fn peer_groups_on_heap(socket: BorrowedFd<'_>, count: usize) -> io::Result<Vec<u32>> {
+    fn peer_groups_on_heap(socket: BorrowedFd<'_>, count: usize) -> io::Result<Vec<Gid>> {
         let mut groups = vec![0; count];
         loop {
             let count = read_peer_groups(socket, &mut groups)?;
             if count <= groups.len() {
                 groups.truncate(count);
 
-                return Ok(groups);
+                return Ok(groups.into_iter().map(Gid::from_raw).collect());
             }
             groups.resize(count, 0);
         }
@@ -282,7 +286,7 @@ mod imp {
 mod imp {
     use std::{io, os::fd::BorrowedFd};
 
-    use super::{PeerCredentials, getpeereid};
+    use super::{PeerCredentials, Pid, getpeereid};
 
     pub(super) fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
         let (uid, gid) = getpeereid(socket)?;
@@ -295,7 +299,7 @@ mod imp {
     }
 
     #[cfg(target_vendor = "apple")]
-    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<u32>> {
+    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `pid_t`.
         match unsafe { super::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERPID) } {
             Ok(pid) => Ok(super::pid(pid)),
@@ -307,7 +311,7 @@ mod imp {
     }
 
     #[cfg(target_os = "freebsd")]
-    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<u32>> {
+    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is an `xucred`, a struct of integers and of a union of an integer and
         // a pointer, which is never read as one.
         let xucred: libc::xucred =
@@ -323,13 +327,13 @@ mod imp {
     }
 
     #[cfg(target_os = "dragonfly")]
-    fn peer_pid(_socket: BorrowedFd<'_>) -> io::Result<Option<u32>> {
+    fn peer_pid(_socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // DragonFly tells no process ID of the peer of a socket.
         Ok(None)
     }
 
     #[cfg(target_os = "netbsd")]
-    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<u32>> {
+    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // NetBSD has no name for the level of the options of unix sockets, which is 0.
         // SAFETY: The option is an `unpcbid`, a struct of integers.
         let unpcbid: libc::unpcbid = unsafe { super::getsockopt(socket, 0, libc::LOCAL_PEEREID) }?;
@@ -338,7 +342,7 @@ mod imp {
     }
 
     #[cfg(target_os = "openbsd")]
-    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<u32>> {
+    fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `sockpeercred`, a struct of integers.
         let cred: libc::sockpeercred =
             unsafe { super::getsockopt(socket, libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
@@ -395,8 +399,8 @@ mod imp {
     target_os = "netbsd",
     target_os = "openbsd",
 ))]
-fn pid(pid: libc::pid_t) -> Option<u32> {
-    u32::try_from(pid).ok().filter(|&pid| pid != 0)
+fn pid(pid: libc::pid_t) -> Option<Pid> {
+    u32::try_from(pid).ok().and_then(Pid::from_raw)
 }
 
 /// The value of the option `name` at `level` of `socket`.
@@ -450,7 +454,7 @@ unsafe fn getsockopt<T>(
     target_os = "netbsd",
     target_os = "openbsd",
 ))]
-fn getpeereid(socket: std::os::fd::BorrowedFd<'_>) -> io::Result<(u32, u32)> {
+fn getpeereid(socket: std::os::fd::BorrowedFd<'_>) -> io::Result<(Uid, Gid)> {
     use std::os::fd::AsRawFd;
 
     let (mut uid, mut gid) = (0, 0);
@@ -461,5 +465,5 @@ fn getpeereid(socket: std::os::fd::BorrowedFd<'_>) -> io::Result<(u32, u32)> {
         return Err(io::Error::last_os_error());
     }
 
-    Ok((uid, gid))
+    Ok((Uid::from_raw(uid), Gid::from_raw(gid)))
 }

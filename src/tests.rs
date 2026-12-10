@@ -352,9 +352,9 @@ fn own_credentials() -> crate::Credentials {
     let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
 
     crate::Credentials {
-        pid: Some(std::process::id()),
-        uid,
-        gid,
+        pid: crate::Pid::from_raw(std::process::id()),
+        uid: crate::Uid::from_raw(uid),
+        gid: crate::Gid::from_raw(gid),
     }
 }
 

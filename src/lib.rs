@@ -1,5 +1,5 @@
 #![doc = include_str!("../README.md")]
-#![doc(html_root_url = "https://docs.rs/zocket/0.1.0")]
+#![doc(html_root_url = "https://docs.rs/zocket/0.2.0")]
 // The crate builds nothing on platforms other than unix, which pass no file descriptors over their
 // sockets.
 #![cfg(unix)]
@@ -11,6 +11,8 @@ mod control;
 mod credentials;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use credentials::{Credentials, set_pass_credentials};
+mod ids;
+pub use ids::{Gid, Pid, Uid};
 mod peer;
 pub use peer::{PeerCredentials, peer_credentials};
 mod recv;
