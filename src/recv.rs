@@ -79,7 +79,7 @@ pub fn recvmsg(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<Received> {
         // datagrams fails so before its datagrams are read, which the reads after it take.
         #[cfg(any(target_os = "linux", target_os = "android"))]
         if e.raw_os_error() == Some(libc::ECONNRESET)
-            && crate::socket_type(socket) == Some(libc::SOCK_STREAM)
+            && crate::socket_type(socket).ok() == Some(crate::SocketType::STREAM)
         {
             return Ok(Received {
                 len: 0,

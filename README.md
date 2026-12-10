@@ -25,6 +25,12 @@ makes these calls on std's types, as safe functions:
   to the socket at an address, such as that of a service manager.
 * [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
   process.
+* [`socket_type`] tells the type of a socket, and on Linux and Android [`socket_domain`] tells its
+  domain and [`is_listening`] whether it is listening: checks for a socket that another process
+  passes, such as a service manager.
+* On Linux and Android, [`connect_nonblocking`] connects to a unix socket without waiting for the
+  listener to accept the connection, so a listener that has stopped accepting can't block the
+  caller.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with
 [`WouldBlock`] if the socket isn't ready, and it is for the caller to wait until it is, with
@@ -57,4 +63,8 @@ assert_eq!(received.fds.len(), 1);
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
 [`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html
+[`socket_type`]: https://docs.rs/zocket/latest/zocket/fn.socket_type.html
+[`socket_domain`]: https://docs.rs/zocket/latest/zocket/fn.socket_domain.html
+[`is_listening`]: https://docs.rs/zocket/latest/zocket/fn.is_listening.html
+[`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock

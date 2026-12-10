@@ -11,7 +11,11 @@ zocket passes file descriptors and credentials over unix sockets: `recvmsg` and 
 write bytes along with the file descriptors that go with them, `sendmsg_to` sends a datagram to an
 address, the sends with credentials pass those of the sender along on Linux and FreeBSD, and
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
-that in a way of their own; zocket is the one implementation that they share.
+that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
+the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
+whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
+Android, `connect_nonblocking` connects to a unix socket without waiting for the listener to accept
+the connection, which busd uses to tell a stale socket file from one that another bus listens on.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -63,9 +67,7 @@ cargo doc --target x86_64-unknown-freebsd
 
 ```
 src/
-├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs.
-│                          # On Linux and Android, the type of a socket, which reads and the
-│                          # credentials of a peer look at
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -73,10 +75,17 @@ src/
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
 │                          # set_pass_credentials
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
+│                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
+├── connect.rs             # [Linux, Android] connect_nonblocking: a connection that waits for no
+│                          # listener
+├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
+│                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
+├── tests/connect.rs       # Those of connect_nonblocking
+├── tests/options.rs       # Those of the options of a socket
 └── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
                            # of a peer
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
@@ -93,9 +102,10 @@ first that it dropped, closes the rest and sets `Received::control_truncated`: t
 hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
 read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
 where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
-raise `SIGPIPE`. On Linux, a read on a stream socket whose peer closed with bytes of ours unread
-fails with `ECONNRESET` once it has read what the peer sent, which `recvmsg` takes for the end of
-the input.
+raise `SIGPIPE`. A send of no FDs is a write of a socket of any domain, which zbus makes on its TCP
+sockets for that flag, so nothing in a send may take the socket for a unix one. On Linux, a read on
+a stream socket whose peer closed with bytes of ours unread fails with `ECONNRESET` once it has read
+what the peer sent, which `recvmsg` takes for the end of the input.
 
 Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
 process has open, so it is the only one of its file: each file is a binary of its own, which runs

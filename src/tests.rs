@@ -13,6 +13,9 @@ use std::{
 
 use crate::{MAX_FDS, recvmsg, sendmsg, sendmsg_to};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod connect;
+mod options;
 mod peer;
 
 /// The bytes of all the buffers of a send come out in order, with the file descriptors that went
@@ -239,6 +242,26 @@ fn file_descriptors_go_along_with_bytes_alone() {
     assert!(received.fds.is_empty());
     let e = recvmsg(&server, &mut [0; 16]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+}
+
+/// Bytes with no file descriptors go over a socket of any domain, such as a TCP one.
+#[test]
+fn bytes_alone_go_over_a_tcp_socket() {
+    use std::{
+        io::Read,
+        net::{Ipv4Addr, TcpListener, TcpStream},
+    };
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+
+    let bufs = [IoSlice::new(b"he"), IoSlice::new(b"llo")];
+    assert_eq!(sendmsg(&client, &bufs, &[]).unwrap(), 5);
+
+    let mut buffer = [0; 5];
+    server.read_exact(&mut buffer).unwrap();
+    assert_eq!(&buffer, b"hello");
 }
 
 /// A datagram goes to the socket at the address that it is sent to, with its file descriptors.
