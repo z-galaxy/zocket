@@ -7,7 +7,7 @@
 
 mod address;
 mod connect;
-pub use connect::connect_nonblocking;
+pub use connect::{Connection, connect_nonblocking};
 mod control;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod credentials;

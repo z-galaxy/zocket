@@ -26,10 +26,9 @@ use crate::address;
 /// listener whose queue is full, blocking or not.
 ///
 /// A connection that the platform can't make at once, which `connect(2)` leaves under way on a
-/// non-blocking socket (`EINPROGRESS`), is under way when this returns: the stream turns writable
-/// once the connection is made or has failed, and [`UnixStream::take_error`] then tells if it
-/// failed. Linux, Android, FreeBSD and Apple's platforms make a connection to a unix socket at
-/// once, or fail it.
+/// non-blocking socket (`EINPROGRESS`), is under way when this returns, as
+/// [`Connection::under_way`] tells. Linux, Android, FreeBSD and Apple's platforms make a
+/// connection to a unix socket at once, or fail it.
 ///
 /// # Errors
 ///
@@ -56,7 +55,7 @@ use crate::address;
 /// let address = SocketAddr::from_pathname(&path)?;
 /// {
 ///     let _listener = UnixListener::bind_addr(&address)?;
-///     let _client = zocket::connect_nonblocking(&address)?;
+///     let _connection = zocket::connect_nonblocking(&address)?;
 /// }
 ///
 /// // The socket file stays, but no one listens on it anymore.
@@ -65,21 +64,42 @@ use crate::address;
 /// std::fs::remove_file(&path)?;
 /// # Ok::<(), io::Error>(())
 /// ```
-pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<UnixStream> {
+pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection> {
     let (addr, len) = address::sockaddr_un(address)?;
-    let socket = socket()?;
-    // SAFETY: `addr` is an address of `len` bytes, which the call reads, and `socket` stays open
+    let stream = socket()?;
+    // SAFETY: `addr` is an address of `len` bytes, which the call reads, and `stream` stays open
     // for as long as the call lasts.
-    let ret = unsafe { libc::connect(socket.as_raw_fd(), ptr::from_ref(&addr).cast(), len) };
+    let ret = unsafe { libc::connect(stream.as_raw_fd(), ptr::from_ref(&addr).cast(), len) };
     if ret < 0 {
         let error = io::Error::last_os_error();
-        // The connection is under way, and the socket is what the caller waits on for it.
         if error.raw_os_error() != Some(libc::EINPROGRESS) {
             return Err(error);
         }
     }
 
-    Ok(socket)
+    // A call that failed with `EINPROGRESS` left the connection under way, for the caller to wait
+    // out on the stream.
+    Ok(Connection {
+        stream,
+        under_way: ret < 0,
+    })
+}
+
+/// A stream that [`connect_nonblocking`] connected, or started to connect.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Connection {
+    /// The stream, non-blocking.
+    pub stream: UnixStream,
+    /// Whether the connection is still under way.
+    ///
+    /// The stream then turns writable once the connection is made or has failed, and
+    /// [`UnixStream::take_error`] then tells if it failed. Otherwise the connection is made, and
+    /// the stream can be used at once.
+    ///
+    /// Linux, Android, FreeBSD and Apple's platforms make a connection to a unix socket at once,
+    /// or fail it, so there it is never under way.
+    pub under_way: bool,
 }
 
 /// A new unix stream socket, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set where

@@ -80,7 +80,8 @@ src/
 │                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect.rs             # connect_nonblocking: a connection that waits for no listener
+├── connect.rs             # connect_nonblocking and Connection: a connection that waits for no
+│                          # listener
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
@@ -110,7 +111,9 @@ peer closed with bytes of ours unread fails with `ECONNRESET` once it has read w
 which `recvmsg` takes for the end of the input. `connect_nonblocking` makes its socket as std makes
 its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands out a connection
 that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as it does a send
-that would block.
+that would block, and says so (`Connection::under_way`): asking the socket for its peer afterwards
+can't tell such a connection from one that was made, as one that was made may have ended already,
+its peer gone.
 
 Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
 process has open, so it is the only one of its file: each file is a binary of its own, which runs

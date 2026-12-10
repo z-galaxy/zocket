@@ -19,7 +19,16 @@ fn a_connection_goes_to_the_listener() {
     let path = dir.0.join("socket");
     let listener = UnixListener::bind(&path).unwrap();
 
-    let mut client = connect_nonblocking(&SocketAddr::from_pathname(&path).unwrap()).unwrap();
+    let connection = connect_nonblocking(&SocketAddr::from_pathname(&path).unwrap()).unwrap();
+    // The platforms that make a connection to a unix socket at once, as the docs say they do.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_vendor = "apple"
+    ))]
+    assert!(!connection.under_way);
+    let mut client = connection.stream;
     assert!(is_nonblocking(&client));
     assert!(is_cloexec(&client));
     #[cfg(any(
