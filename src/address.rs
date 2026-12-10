@@ -5,7 +5,8 @@ use std::{
     os::unix::{ffi::OsStrExt, net::SocketAddr},
 };
 
-/// The `sockaddr_un` of `address`, and its length, for `sendmsg(2)` to send to, as std makes it.
+/// The `sockaddr_un` of `address`, as std builds it, and its length, for `sendmsg(2)` and
+/// `connect(2)`.
 ///
 /// # Errors
 ///
@@ -62,6 +63,6 @@ pub(crate) fn sockaddr_un(
 
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        "an unnamed address names no socket to send to",
+        "an unnamed address names no socket",
     ))
 }

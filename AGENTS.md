@@ -13,7 +13,9 @@ address, the sends with credentials pass those of the sender along on Linux and 
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
 that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
 the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it.
+whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
+Android, `connect_nonblocking` connects to a unix socket without waiting for the listener to accept
+the connection, which busd uses to tell a stale socket file from one that another bus listens on.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -77,8 +79,12 @@ src/
 │                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to
+├── connect.rs             # [Linux, Android] connect_nonblocking: a connection that waits for no
+│                          # listener
+├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
+│                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
+├── tests/connect.rs       # Those of connect_nonblocking
 ├── tests/options.rs       # Those of the options of a socket
 └── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
                            # of a peer
