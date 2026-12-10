@@ -72,6 +72,14 @@ pub fn sendmsg(
     buffers: &[IoSlice<'_>],
     fds: &[BorrowedFd<'_>],
 ) -> io::Result<usize> {
+    // Bytes alone, of one buffer at most, go with `send(2)`, which costs the kernel less than
+    // `sendmsg(2)`: it copies in no message header and no array of buffers.
+    if fds.is_empty() && buffers.len() <= 1 {
+        let bytes = buffers.first().map_or(&[][..], |buffer| &buffer[..]);
+
+        return send_bytes(socket.as_fd(), bytes);
+    }
+
     send(
         socket.as_fd(),
         buffers,
@@ -258,6 +266,29 @@ fn send(
     // says and outlive the call, which only reads them, and `socket` stays open for as long as the
     // call lasts.
     let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &msg, control::SEND_FLAGS) };
+
+    outcome(sent, has_bytes)
+}
+
+/// Sends `bytes` over `socket`, with nothing along with them.
+fn send_bytes(socket: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<usize> {
+    // SAFETY: `bytes` holds as many bytes as the call reads, and outlives the call, which only
+    // reads them, and `socket` stays open for as long as the call lasts.
+    let sent = unsafe {
+        libc::send(
+            socket.as_raw_fd(),
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            control::SEND_FLAGS,
+        )
+    };
+
+    outcome(sent, !bytes.is_empty())
+}
+
+/// The number of bytes that a send sent, from `sent`, what its call returned, or the error of the
+/// call, or a [`io::ErrorKind::WriteZero`] error if it sent none of the bytes, where it had any.
+fn outcome(sent: libc::ssize_t, has_bytes: bool) -> io::Result<usize> {
     let Ok(sent) = usize::try_from(sent) else {
         return Err(io::Error::last_os_error());
     };
