@@ -93,9 +93,10 @@ first that it dropped, closes the rest and sets `Received::control_truncated`: t
 hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
 read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
 where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
-raise `SIGPIPE`. On Linux, a read on a stream socket whose peer closed with bytes of ours unread
-fails with `ECONNRESET` once it has read what the peer sent, which `recvmsg` takes for the end of
-the input.
+raise `SIGPIPE`. A send of no FDs is a write of a socket of any domain, which zbus makes on its TCP
+sockets for that flag, so nothing in a send may take the socket for a unix one. On Linux, a read on
+a stream socket whose peer closed with bytes of ours unread fails with `ECONNRESET` once it has read
+what the peer sent, which `recvmsg` takes for the end of the input.
 
 Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
 process has open, so it is the only one of its file: each file is a binary of its own, which runs

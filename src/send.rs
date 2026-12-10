@@ -14,10 +14,13 @@ use std::{
 use crate::Credentials;
 use crate::{MAX_FDS, address, control};
 
-/// Sends the bytes of `buffers`, in order, over the unix socket `socket`, with the file descriptors
-/// `fds` along with them.
+/// Sends the bytes of `buffers`, in order, over `socket`, with the file descriptors `fds` along
+/// with them.
 ///
 /// Returns the number of bytes sent.
+///
+/// Passing file descriptors requires a unix socket. With an empty `fds` slice, other socket
+/// domains, including TCP, are supported.
 ///
 /// This is one write of the socket. It waits only as long as `socket` does: on a non-blocking
 /// socket, it fails with [`io::ErrorKind::WouldBlock`] if the socket has no room for any of the
