@@ -9,8 +9,8 @@ use std::{
 use crate::connect_tcp_nonblocking;
 
 /// A connection goes to the listener at its address, over IPv4 and IPv6 alike, without the
-/// listener accepting it, on a socket that is non-blocking and close-on-exec, and that has
-/// `SO_NOSIGPIPE` set where std sets it on its sockets.
+/// listener accepting it, on a socket that is non-blocking. On unix platforms, the socket is
+/// close-on-exec, and has `SO_NOSIGPIPE` set where std sets it on its sockets.
 #[test]
 fn a_connection_goes_to_the_listener() {
     for ip in [
@@ -36,6 +36,7 @@ fn a_connection_goes_to_the_listener() {
         // Nothing has come for a read, which doesn't wait for it.
         let error = client.read(&mut [0; 1]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        #[cfg(unix)]
         assert!(super::is_cloexec(&client));
         #[cfg(any(
             target_vendor = "apple",

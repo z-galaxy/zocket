@@ -1,14 +1,17 @@
 //! The unit tests, on sockets of the test process.
 
+#[cfg(unix)]
 use std::{
     io,
     os::fd::{AsFd, AsRawFd},
 };
 
 mod tcp;
+#[cfg(unix)]
 mod unix;
 
 /// Whether `fd` is close-on-exec.
+#[cfg(unix)]
 fn is_cloexec(fd: &impl AsFd) -> bool {
     // SAFETY: `fd` is open, and the call only reads its flags.
     let flags = unsafe { libc::fcntl(fd.as_fd().as_raw_fd(), libc::F_GETFD) };

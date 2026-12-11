@@ -1,15 +1,15 @@
 //! Connecting a socket without waiting for the connection to be made.
 
+#[cfg(unix)]
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::{
     io, mem,
     net::{self, TcpStream},
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::net::{SocketAddr, UnixStream},
-    },
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     ptr,
 };
 
+#[cfg(unix)]
 use crate::address;
 
 /// Connects a new non-blocking unix stream socket to `address`, without waiting for the listener
@@ -65,6 +65,7 @@ use crate::address;
 /// std::fs::remove_file(&path)?;
 /// # Ok::<(), io::Error>(())
 /// ```
+#[cfg(unix)]
 pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixStream>> {
     let (addr, len) = address::sockaddr_un(address)?;
     let socket = socket(libc::AF_UNIX)?;
@@ -79,9 +80,9 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixSt
 /// Connects a new non-blocking TCP socket to `address`, without waiting for the connection to be
 /// made.
 ///
-/// Like the sockets that std makes, the socket is close-on-exec, and on Apple's platforms, FreeBSD,
-/// NetBSD and DragonFly it has `SO_NOSIGPIPE` set, so that a write to it once its peer has gone
-/// fails rather than raise `SIGPIPE`. The returned stream stays non-blocking;
+/// Like the sockets that std makes, the socket is close-on-exec on unix platforms, and on Apple's
+/// platforms, FreeBSD, NetBSD and DragonFly it has `SO_NOSIGPIPE` set, so that a write to it once
+/// its peer has gone fails rather than raise `SIGPIPE`. The returned stream stays non-blocking;
 /// [`TcpStream::set_nonblocking`] changes that.
 ///
 /// This makes one attempt to connect the socket, and the connection is usually still under way
@@ -120,8 +121,8 @@ pub fn connect_tcp_nonblocking(address: &net::SocketAddr) -> io::Result<Connecti
     }
 }
 
-/// A stream that [`connect_nonblocking`] or [`connect_tcp_nonblocking`] connected, or started to
-/// connect.
+/// A stream that [`connect_tcp_nonblocking`], or `connect_nonblocking` on unix platforms,
+/// connected or started to connect.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Connection<S> {
@@ -153,8 +154,8 @@ fn connect_tcp<A>(family: libc::c_int, addr: &A) -> io::Result<Connection<TcpStr
     })
 }
 
-/// A new stream socket of `family`, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set
-/// where std sets it on the sockets that it makes.
+/// A new stream socket of `family`, non-blocking, and close-on-exec where the platform runs
+/// programs, which has `SO_NOSIGPIPE` set where std sets it on the sockets that it makes.
 fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
     // SAFETY: The call has no preconditions.
     let fd = unsafe { libc::socket(family, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
@@ -164,11 +165,15 @@ fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
     // SAFETY: The call opened `fd` for this process, and nothing else owns it.
     let socket = unsafe { OwnedFd::from_raw_fd(fd) };
     if TYPE_FLAGS == 0 {
-        // SAFETY: `socket` is open, and the call changes its flags alone, of which a new socket
-        // has none to keep.
-        let ret = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        if ret < 0 {
-            return Err(io::Error::last_os_error());
+        // WASI runs no programs, so nothing is to be closed on their start there.
+        #[cfg(unix)]
+        {
+            // SAFETY: `socket` is open, and the call changes its flags alone, of which a new
+            // socket has none to keep.
+            let ret = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+            if ret < 0 {
+                return Err(io::Error::last_os_error());
+            }
         }
         // SAFETY: `socket` is open, and the call only reads the flags of its status.
         let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };

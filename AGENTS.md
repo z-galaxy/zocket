@@ -22,8 +22,10 @@ waiting for the connection to be made, which zruntime uses to connect its async 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
 `WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
-on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and builds on unix only:
-elsewhere it builds nothing.
+on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself. It builds on unix, and on
+WASI's preview 2, where it has `connect_tcp_nonblocking` alone (and `Connection`, which it
+returns): elsewhere, such as on Windows, or on WASI's preview 1, which can't make a socket, it
+builds nothing.
 
 It is a single crate at the repository root — not a workspace.
 
@@ -44,8 +46,13 @@ cargo +nightly fmt --all
 # Lint with clippy
 cargo clippy --all-targets -- -D warnings
 
+# Tests on WASI's preview 2, under wasmtime, which lends them the network of its host
+CARGO_TARGET_WASM32_WASIP2_RUNNER="wasmtime run -S inherit-network" \
+    cargo test --target wasm32-wasip2
+
 # Lint the builds for the other platforms, as CI does: each passes flags of its own to the calls,
-# and tells the credentials of a peer its own way. On Windows and WASI, the crate builds nothing.
+# and tells the credentials of a peer its own way. On WASI's preview 2, the crate builds its TCP
+# connect alone, and on Windows, nothing.
 for target in i686-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-linux-android \
     x86_64-apple-darwin aarch64-apple-ios x86_64-unknown-freebsd x86_64-unknown-netbsd \
     x86_64-unknown-illumos x86_64-pc-solaris x86_64-unknown-redox x86_64-unknown-fuchsia \
@@ -69,7 +76,9 @@ cargo doc --target x86_64-unknown-freebsd
 
 ```
 src/
-├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
+│                          # unix
+├── not-unix.md            # The crate docs on WASI's preview 2
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -87,7 +96,7 @@ src/
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
 ├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
-├── tests/unix.rs          # Those of unix sockets: their reads and writes
+├── tests/unix.rs          # [unix] Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
 ├── tests/unix/options.rs  # Those of the options of a socket
 └── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
