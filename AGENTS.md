@@ -153,8 +153,9 @@ file is a binary of its own, which runs in a process of its own.
 - **`unsafe`**: each block as small as it can be, with a `// SAFETY:` comment on why what it needs
   holds. The control messages are written and read in `control.rs` alone.
 - **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS,
-  FreeBSD and WASI's preview 2, and lints the builds for the other unix platforms, which nothing
-  runs: check a change to what one of those does against its kernel's sources or manual pages.
+  FreeBSD, Windows and WASI's preview 2, and lints the builds for the other unix platforms, which
+  nothing runs: check a change to what one of those does against its kernel's sources or manual
+  pages.
 - **Dependencies**: libc alone, and windows-sys on Windows; the crate is meant to be pulled in by
   zbus, busd, zlink, zoter and zruntime.
 

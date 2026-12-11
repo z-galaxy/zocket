@@ -21,8 +21,7 @@ jobs:
             x86_64-apple-darwin, x86_64-unknown-freebsd, x86_64-unknown-netbsd,
             x86_64-pc-windows-gnu, wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
-      # On WASI's preview 2, the crate builds its TCP connect alone, and on Windows nothing, which
-      # the Windows target checks: with no error, and no warning.
+      # On Windows and WASI's preview 2, the crate builds its TCP connect alone.
       - name: Check build with MSRV
         run: |
           cargo --locked check --all-targets
@@ -45,8 +44,8 @@ jobs:
         run: cargo --locked fmt -- --check
 
   # Each platform passes flags of its own to the calls, and tells the credentials of a peer its own
-  # way, so each has code of its own to lint. On WASI's preview 2, the crate builds its TCP connect
-  # alone, and on Windows and WASI's preview 1, which can't make a socket, nothing: with no error,
+  # way, so each has code of its own to lint. On Windows and WASI's preview 2, the crate builds its
+  # TCP connect alone, and on WASI's preview 1, which can't make a socket, nothing: with no error,
   # and no warning.
   clippy:
     runs-on: ubuntu-latest
@@ -102,7 +101,8 @@ jobs:
           cargo --locked clippy -Z build-std --all-targets --target x86_64-unknown-haiku
 
   # The control messages are laid out differently with glibc on 64 bits and on 32, and with musl,
-  # and macOS passes them, and drops file descriptors, its own way.
+  # and macOS passes them, and drops file descriptors, its own way. Windows connects TCP sockets
+  # through Winsock.
   test:
     name: test (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -119,6 +119,8 @@ jobs:
             target: x86_64-unknown-linux-musl
           - os: macos-latest
             target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
     env:
       RUSTFLAGS: -D warnings
       RUST_BACKTRACE: full
@@ -197,10 +199,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-          targets: x86_64-apple-darwin, x86_64-unknown-freebsd
+          targets: x86_64-apple-darwin, x86_64-unknown-freebsd, x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Check documentation build
         run: |
           cargo --locked doc
           cargo --locked doc --target x86_64-apple-darwin
           cargo --locked doc --target x86_64-unknown-freebsd
+          cargo --locked doc --target x86_64-pc-windows-msvc
