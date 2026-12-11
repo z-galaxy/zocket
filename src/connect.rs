@@ -64,7 +64,7 @@ use crate::address;
 /// std::fs::remove_file(&path)?;
 /// # Ok::<(), io::Error>(())
 /// ```
-pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection> {
+pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixStream>> {
     let (addr, len) = address::sockaddr_un(address)?;
     let socket = socket(libc::AF_UNIX)?;
     let under_way = connect_to(&socket, &addr, len)?;
@@ -78,14 +78,15 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection> {
 /// A stream that [`connect_nonblocking`] connected, or started to connect.
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct Connection {
+pub struct Connection<S> {
     /// The stream, non-blocking.
-    pub stream: UnixStream,
-    /// Whether the connection is still under way.
+    pub stream: S,
+    /// Whether the connection is still under way: the caller then waits for it to be made, or to
+    /// fail, before it uses the stream. Otherwise, the connection is made, and the stream can be
+    /// used at once.
     ///
-    /// The stream then turns writable once the connection is made or has failed, and
-    /// [`UnixStream::take_error`] then tells if it failed. Otherwise the connection is made, and
-    /// the stream can be used at once.
+    /// The stream turns writable once the connection is made or has failed, and its `take_error`
+    /// then tells if it failed.
     ///
     /// Linux, Android, FreeBSD and Apple's platforms make a connection to a unix socket at once,
     /// or fail it, so there it is never under way.
