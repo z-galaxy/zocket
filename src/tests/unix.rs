@@ -11,6 +11,7 @@ use std::{
     },
 };
 
+use super::is_cloexec;
 use crate::{MAX_FDS, recvmsg, sendmsg, sendmsg_to};
 
 mod connect;
@@ -427,15 +428,6 @@ fn inode(fd: &impl AsFd) -> u64 {
         .metadata()
         .unwrap()
         .ino()
-}
-
-/// Whether `fd` is close-on-exec.
-fn is_cloexec(fd: &impl AsFd) -> bool {
-    // SAFETY: `fd` is open, and the call only reads its flags.
-    let flags = unsafe { libc::fcntl(fd.as_fd().as_raw_fd(), libc::F_GETFD) };
-    assert!(flags >= 0, "{}", io::Error::last_os_error());
-
-    flags & libc::FD_CLOEXEC != 0
 }
 
 /// Makes `fd` close-on-exec, or not.

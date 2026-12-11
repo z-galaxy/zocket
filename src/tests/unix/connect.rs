@@ -37,17 +37,7 @@ fn a_connection_goes_to_the_listener() {
         target_os = "netbsd",
         target_os = "dragonfly"
     ))]
-    {
-        // SAFETY: The option is an `int`, which any bytes make a valid value of.
-        let nosigpipe = unsafe {
-            crate::options::getsockopt::<libc::c_int>(
-                client.as_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_NOSIGPIPE,
-            )
-        };
-        assert_ne!(nosigpipe.unwrap(), 0);
-    }
+    assert!(crate::tests::has_nosigpipe(&client));
     let (mut server, _) = listener.accept().unwrap();
     client.write_all(b"hello").unwrap();
     let mut buffer = [0; 5];
