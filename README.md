@@ -12,7 +12,7 @@
 
 <h1 align="center">zocket</h1>
 
-Pass file descriptors and credentials over unix sockets.
+Pass file descriptors and credentials over unix sockets, and connect sockets without blocking.
 
 A process can pass another the file descriptors that it has open, of files, pipes, sockets and the
 like, and tell it who it is, along with the bytes that it writes to a unix socket between them: in
@@ -31,6 +31,8 @@ makes these calls on std's types, as safe functions:
 * [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
   the listener to accept the connection, so a listener that has stopped accepting can't block the
   caller.
+* [`connect_tcp_nonblocking`] connects a new non-blocking TCP socket to an address, without waiting
+  for the connection to be made, which takes a round trip to the peer.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with
 [`WouldBlock`] if the socket isn't ready, and it is for the caller to wait until it is, with
@@ -67,4 +69,5 @@ assert_eq!(received.fds.len(), 1);
 [`socket_domain`]: https://docs.rs/zocket/latest/zocket/fn.socket_domain.html
 [`is_listening`]: https://docs.rs/zocket/latest/zocket/fn.is_listening.html
 [`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
+[`connect_tcp_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_tcp_nonblocking.html
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock

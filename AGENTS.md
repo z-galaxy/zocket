@@ -16,7 +16,8 @@ the type of a socket, and on Linux and Android `socket_domain` tells its domain 
 whether it is listening: busd checks these of the socket that systemd passes it.
 `connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
 connection, which busd uses to tell a stale socket file from one that another bus listens on, and
-zruntime to connect its async unix streams.
+zruntime to connect its async unix streams. `connect_tcp_nonblocking` connects a TCP socket without
+waiting for the connection to be made, which zruntime uses to connect its async TCP streams.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -80,11 +81,12 @@ src/
 │                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect.rs             # connect_nonblocking and Connection: a connection that waits for no
-│                          # listener
+├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a
+│                          # connection that waits for no listener, or over TCP for no round trip
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
+├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
 ├── tests/unix.rs          # Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
 ├── tests/unix/options.rs  # Those of the options of a socket
@@ -114,7 +116,7 @@ its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands 
 that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as it does a send
 that would block, and says so (`Connection::under_way`): asking the socket for its peer afterwards
 can't tell such a connection from one that was made, as one that was made may have ended already,
-its peer gone.
+its peer gone. `connect_tcp_nonblocking` makes its socket the same way.
 
 Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
 process has open, so it is the only one of its file: each file is a binary of its own, which runs

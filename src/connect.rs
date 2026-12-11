@@ -1,7 +1,8 @@
-//! Connecting to a unix socket without waiting for the listener.
+//! Connecting a socket without waiting for the connection to be made.
 
 use std::{
-    io,
+    io, mem,
+    net::{self, TcpStream},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::{SocketAddr, UnixStream},
@@ -75,7 +76,52 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixSt
     })
 }
 
-/// A stream that [`connect_nonblocking`] connected, or started to connect.
+/// Connects a new non-blocking TCP socket to `address`, without waiting for the connection to be
+/// made.
+///
+/// Like the sockets that std makes, the socket is close-on-exec, and on Apple's platforms, FreeBSD,
+/// NetBSD and DragonFly it has `SO_NOSIGPIPE` set, so that a write to it once its peer has gone
+/// fails rather than raise `SIGPIPE`. The returned stream stays non-blocking;
+/// [`TcpStream::set_nonblocking`] changes that.
+///
+/// This makes one attempt to connect the socket, and the connection is usually still under way
+/// when this returns, as [`Connection::under_way`] tells: making it takes a round trip to the
+/// peer.
+///
+/// # Errors
+///
+/// The error of the call that makes the socket or of the one that connects it, such as
+/// [`io::ErrorKind::ConnectionRefused`] where the platform finds at once that no one listens at
+/// `address`. A connection that fails once it is under way fails later, and
+/// [`TcpStream::take_error`] then tells how.
+///
+/// # Example
+///
+/// ```
+/// use std::net::{Ipv4Addr, TcpListener};
+///
+/// let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+/// let connection = zocket::connect_tcp_nonblocking(&listener.local_addr()?)?;
+///
+/// // The listener takes the connection once it is made, whether or not it was under way when the
+/// // connect returned.
+/// let (_server, peer) = listener.accept()?;
+/// // Where the connection was under way, the stream is used once it has turned writable, which the
+/// // caller waits for with the async runtime that it runs on, say.
+/// if !connection.under_way {
+///     assert_eq!(connection.stream.local_addr()?, peer);
+/// }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn connect_tcp_nonblocking(address: &net::SocketAddr) -> io::Result<Connection<TcpStream>> {
+    match address {
+        net::SocketAddr::V4(address) => connect_tcp(libc::AF_INET, &sockaddr_in(address)),
+        net::SocketAddr::V6(address) => connect_tcp(libc::AF_INET6, &sockaddr_in6(address)),
+    }
+}
+
+/// A stream that [`connect_nonblocking`] or [`connect_tcp_nonblocking`] connected, or started to
+/// connect.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Connection<S> {
@@ -86,11 +132,25 @@ pub struct Connection<S> {
     /// used at once.
     ///
     /// The stream turns writable once the connection is made or has failed, and its `take_error`
-    /// then tells if it failed.
+    /// then tells if it failed. A connection that failed may be reported otherwise: on some
+    /// platforms, Apple's among them, `poll(2)` reports the stream hung up (`POLLHUP`) rather than
+    /// writable.
     ///
-    /// Linux, Android, FreeBSD and Apple's platforms make a connection to a unix socket at once,
-    /// or fail it, so there it is never under way.
+    /// A TCP connection is usually under way, as making it takes a round trip to the peer. Linux,
+    /// Android, FreeBSD and Apple's platforms make a connection to a unix socket at once, or fail
+    /// it, so there that one is never under way.
     pub under_way: bool,
+}
+
+/// Connects a new TCP socket of `family` to `addr`, an address of that family.
+fn connect_tcp<A>(family: libc::c_int, addr: &A) -> io::Result<Connection<TcpStream>> {
+    let socket = socket(family)?;
+    let under_way = connect_to(&socket, addr, size_of::<A>() as libc::socklen_t)?;
+
+    Ok(Connection {
+        stream: TcpStream::from(socket),
+        under_way,
+    })
 }
 
 /// A new stream socket of `family`, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set
@@ -169,6 +229,32 @@ fn connect_to<A>(socket: &OwnedFd, addr: &A, len: libc::socklen_t) -> io::Result
     }
 
     Err(error)
+}
+
+/// The `sockaddr_in` of `address`, as std builds it.
+fn sockaddr_in(address: &net::SocketAddrV4) -> libc::sockaddr_in {
+    // SAFETY: All zeros is a valid `sockaddr_in`.
+    let mut addr: libc::sockaddr_in = unsafe { mem::zeroed() };
+    addr.sin_family = libc::AF_INET as libc::sa_family_t;
+    addr.sin_port = address.port().to_be();
+    // The octets are in the order of the network, as the address is held, so they are taken as
+    // they are.
+    addr.sin_addr.s_addr = u32::from_ne_bytes(address.ip().octets());
+
+    addr
+}
+
+/// The `sockaddr_in6` of `address`, as std builds it.
+fn sockaddr_in6(address: &net::SocketAddrV6) -> libc::sockaddr_in6 {
+    // SAFETY: All zeros is a valid `sockaddr_in6`.
+    let mut addr: libc::sockaddr_in6 = unsafe { mem::zeroed() };
+    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    addr.sin6_port = address.port().to_be();
+    addr.sin6_flowinfo = address.flowinfo();
+    addr.sin6_addr.s6_addr = address.ip().octets();
+    addr.sin6_scope_id = address.scope_id();
+
+    addr
 }
 
 /// The flags of the type of a socket that make it non-blocking and close-on-exec as it is made, on

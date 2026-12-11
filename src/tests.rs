@@ -5,6 +5,7 @@ use std::{
     os::fd::{AsFd, AsRawFd},
 };
 
+mod tcp;
 mod unix;
 
 /// Whether `fd` is close-on-exec.
