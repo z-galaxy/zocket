@@ -22,10 +22,10 @@ waiting for the connection to be made, which zruntime uses to connect its async 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
 `WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
-on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself. It builds on unix, and on
-WASI's preview 2, where it has `connect_tcp_nonblocking` alone (and `Connection`, which it
-returns): elsewhere, such as on Windows, or on WASI's preview 1, which can't make a socket, it
-builds nothing.
+on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and on windows-sys instead on
+Windows, for Winsock. It builds on unix, and on WASI's preview 2, where it has
+`connect_tcp_nonblocking` alone (and `Connection`, which it returns): elsewhere, such as on
+Windows, or on WASI's preview 1, which can't make a socket, it builds nothing.
 
 It is a single crate at the repository root — not a workspace.
 
@@ -148,7 +148,7 @@ in a process of its own.
 - **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS,
   FreeBSD and WASI's preview 2, and lints the builds for the other unix platforms, which nothing
   runs: check a change to what one of those does against its kernel's sources or manual pages.
-- **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink, zoter and
-  zruntime.
+- **Dependencies**: libc alone, and windows-sys on Windows; the crate is meant to be pulled in by
+  zbus, busd, zlink, zoter and zruntime.
 
 [release-plz]: https://release-plz.ieni.dev/
