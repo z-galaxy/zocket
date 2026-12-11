@@ -52,11 +52,11 @@ CARGO_TARGET_WASM32_WASIP2_RUNNER="wasmtime run -S inherit-network" \
 
 # Lint the builds for the other platforms, as CI does: each passes flags of its own to the calls,
 # and tells the credentials of a peer its own way. On WASI's preview 2, the crate builds its TCP
-# connect alone, and on Windows, nothing.
+# connect alone, and on Windows and WASI's preview 1, nothing.
 for target in i686-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-linux-android \
     x86_64-apple-darwin aarch64-apple-ios x86_64-unknown-freebsd x86_64-unknown-netbsd \
     x86_64-unknown-illumos x86_64-pc-solaris x86_64-unknown-redox x86_64-unknown-fuchsia \
-    x86_64-pc-windows-gnu wasm32-wasip2; do
+    x86_64-pc-windows-gnu wasm32-wasip2 wasm32-wasip1; do
     cargo clippy --all-targets --target "$target" -- -D warnings
 done
 
@@ -145,9 +145,9 @@ in a process of its own.
 - **API**: about sockets alone. Anything else goes elsewhere, or the crate's name goes with it.
 - **`unsafe`**: each block as small as it can be, with a `// SAFETY:` comment on why what it needs
   holds. The control messages are written and read in `control.rs` alone.
-- **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS and
-  FreeBSD, and lints the builds for the other unix platforms, which nothing runs: check a change to
-  what one of those does against its kernel's sources or manual pages.
+- **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS,
+  FreeBSD and WASI's preview 2, and lints the builds for the other unix platforms, which nothing
+  runs: check a change to what one of those does against its kernel's sources or manual pages.
 - **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink, zoter and
   zruntime.
 
