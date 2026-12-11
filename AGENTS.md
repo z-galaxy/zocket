@@ -13,15 +13,19 @@ address, the sends with credentials pass those of the sender along on Linux and 
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
 that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
 the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
-Android, `connect_nonblocking` connects to a unix socket without waiting for the listener to accept
-the connection, which busd uses to tell a stale socket file from one that another bus listens on.
+whether it is listening: busd checks these of the socket that systemd passes it.
+`connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
+connection, which busd uses to tell a stale socket file from one that another bus listens on, and
+zruntime to connect its async unix streams. `connect_tcp_nonblocking` connects a TCP socket without
+waiting for the connection to be made, which zruntime uses to connect its async TCP streams.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
 `WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
-on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and builds on unix only:
-elsewhere it builds nothing.
+on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and on windows-sys instead on
+Windows, for Winsock. It builds on unix, and on Windows and WASI's preview 2, where it has
+`connect_tcp_nonblocking` alone (and `Connection`, which it returns): elsewhere, such as on WASI's
+preview 1, which can't make a socket, it builds nothing.
 
 It is a single crate at the repository root — not a workspace.
 
@@ -42,12 +46,17 @@ cargo +nightly fmt --all
 # Lint with clippy
 cargo clippy --all-targets -- -D warnings
 
+# Tests on WASI's preview 2, under wasmtime, which lends them the network of its host
+CARGO_TARGET_WASM32_WASIP2_RUNNER="wasmtime run -S inherit-network" \
+    cargo test --target wasm32-wasip2
+
 # Lint the builds for the other platforms, as CI does: each passes flags of its own to the calls,
-# and tells the credentials of a peer its own way. On Windows and WASI, the crate builds nothing.
+# and tells the credentials of a peer its own way. On Windows and WASI's preview 2, the crate builds
+# its TCP connect alone, and on WASI's preview 1, nothing.
 for target in i686-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-linux-android \
     x86_64-apple-darwin aarch64-apple-ios x86_64-unknown-freebsd x86_64-unknown-netbsd \
     x86_64-unknown-illumos x86_64-pc-solaris x86_64-unknown-redox x86_64-unknown-fuchsia \
-    x86_64-pc-windows-gnu wasm32-wasip2; do
+    x86_64-pc-windows-gnu wasm32-wasip2 wasm32-wasip1; do
     cargo clippy --all-targets --target "$target" -- -D warnings
 done
 
@@ -61,13 +70,16 @@ done
 cargo doc
 cargo doc --target x86_64-apple-darwin
 cargo doc --target x86_64-unknown-freebsd
+cargo doc --target x86_64-pc-windows-msvc
 ```
 
 ## Architecture Overview
 
 ```
 src/
-├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs
+├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
+│                          # unix
+├── not-unix.md            # The crate docs on Windows and WASI's preview 2
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -79,18 +91,22 @@ src/
 │                          # Domain and is_listening; the getsockopt that peer.rs reads through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect.rs             # [Linux, Android] connect_nonblocking: a connection that waits for no
-│                          # listener
+├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a
+│                          # connection that waits for no listener, or over TCP for no round trip
+├── connect/windows.rs     # [Windows] connect_tcp_nonblocking through Winsock, which std starts
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
-├── tests/connect.rs       # Those of connect_nonblocking
-├── tests/options.rs       # Those of the options of a socket
-└── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
+├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
+├── tests/unix.rs          # [unix] Those of unix sockets: their reads and writes
+├── tests/unix/connect.rs  # Those of connect_nonblocking
+├── tests/unix/options.rs  # Those of the options of a socket
+└── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
                            # of a peer
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process
 tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
+tests/winsock.rs           # [Windows] Winsock is started for the first socket of the process
 ```
 
 A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
@@ -102,18 +118,29 @@ first that it dropped, closes the rest and sets `Received::control_truncated`: t
 hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
 read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
 where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
-raise `SIGPIPE`. A send of no FDs is a write of a socket of any domain, which zbus makes on its TCP
-sockets for that flag, so nothing in a send may take the socket for a unix one. On Linux, a read on
-a stream socket whose peer closed with bytes of ours unread fails with `ECONNRESET` once it has read
-what the peer sent, which `recvmsg` takes for the end of the input.
+raise `SIGPIPE`. A `sendmsg` of bytes alone, from one buffer at most, is a `send(2)`, which costs
+the kernel less than a `sendmsg(2)`: it copies in no message header and no array of buffers. A send
+of no FDs is a write of a socket of any domain, which zbus makes on its TCP sockets for that flag,
+so nothing in a send may take the socket for a unix one. On Linux, a read on a stream socket whose
+peer closed with bytes of ours unread fails with `ECONNRESET` once it has read what the peer sent,
+which `recvmsg` takes for the end of the input. `connect_nonblocking` makes its socket as std makes
+its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands out a connection
+that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as it does a send
+that would block, and says so (`Connection::under_way`): asking the socket for its peer afterwards
+can't tell such a connection from one that was made, as one that was made may have ended already,
+its peer gone. `connect_tcp_nonblocking` makes its socket the same way, and on Windows as std makes
+its own: through `WSASocketW`, as a handle that no child process inherits. Winsock has to be started
+before a socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is
+unsafe to call from two threads at once on Wine, so std alone may call it, and zocket has it do so
+by making a socket of std's own before its first, as mio does.
 
-Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
-process has open, so it is the only one of its file: each file is a binary of its own, which runs
-in a process of its own.
+Each test under `tests/` lowers the limit of open FDs of its process, counts the FDs that the
+process has open, or makes the first socket of its process, so it is the only one of its file: each
+file is a binary of its own, which runs in a process of its own.
 
 ## Development Guidelines
 
-- **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink and zoter.
+- **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink, zoter and zruntime.
 - **Commit style**: Emoji prefix only, no package prefix — this is a single crate (e.g.,
   "🐛 Close the file descriptors after one that the kernel dropped").
 - **Changelog**: `CHANGELOG.md` is managed by [release-plz] — do **not** hand-edit it. Write a
@@ -125,9 +152,11 @@ in a process of its own.
 - **API**: about sockets alone. Anything else goes elsewhere, or the crate's name goes with it.
 - **`unsafe`**: each block as small as it can be, with a `// SAFETY:` comment on why what it needs
   holds. The control messages are written and read in `control.rs` alone.
-- **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS and
-  FreeBSD, and lints the builds for the other unix platforms, which nothing runs: check a change to
-  what one of those does against its kernel's sources or manual pages.
-- **Dependencies**: libc alone; the crate is meant to be pulled in by zbus, busd, zlink and zoter.
+- **Cross-platform**: CI runs the tests on Linux (glibc on 64 and 32 bits, and musl), macOS,
+  FreeBSD, Windows and WASI's preview 2, and lints the builds for the other unix platforms, which
+  nothing runs: check a change to what one of those does against its kernel's sources or manual
+  pages.
+- **Dependencies**: libc alone, and windows-sys on Windows; the crate is meant to be pulled in by
+  zbus, busd, zlink, zoter and zruntime.
 
 [release-plz]: https://release-plz.ieni.dev/

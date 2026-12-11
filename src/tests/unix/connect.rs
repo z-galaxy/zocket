@@ -12,16 +12,32 @@ use super::{TempDir, is_cloexec};
 use crate::connect_nonblocking;
 
 /// A connection goes to the listener at its address, over a socket that is non-blocking and
-/// close-on-exec.
+/// close-on-exec, and that has `SO_NOSIGPIPE` set where std sets it on its sockets.
 #[test]
 fn a_connection_goes_to_the_listener() {
     let dir = TempDir::new();
     let path = dir.0.join("socket");
     let listener = UnixListener::bind(&path).unwrap();
 
-    let mut client = connect_nonblocking(&SocketAddr::from_pathname(&path).unwrap()).unwrap();
+    let connection = connect_nonblocking(&SocketAddr::from_pathname(&path).unwrap()).unwrap();
+    // The platforms that make a connection to a unix socket at once, as the docs say they do.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_vendor = "apple"
+    ))]
+    assert!(!connection.under_way);
+    let mut client = connection.stream;
     assert!(is_nonblocking(&client));
     assert!(is_cloexec(&client));
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    assert!(crate::tests::has_nosigpipe(&client));
     let (mut server, _) = listener.accept().unwrap();
     client.write_all(b"hello").unwrap();
     let mut buffer = [0; 5];
@@ -45,16 +61,25 @@ fn a_socket_that_no_one_listens_on_refuses_connections() {
     assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
 }
 
-/// A connection fails at once while the queue of the listener is full, and goes once the listener
-/// takes one of those that wait.
+/// A connection fails at once while the queue of the listener is full, as one that would block on
+/// Linux and Android and as a refused one on FreeBSD and Apple's platforms, and goes once the
+/// listener takes one of those that wait.
+// The platforms that make a connection to a unix socket at once, or fail it, as the docs say they
+// do: elsewhere, a connection to a full queue may be left under way, to fail later.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_vendor = "apple"
+))]
 #[test]
 fn a_connection_waits_for_no_listener() {
     let dir = TempDir::new();
     let path = dir.0.join("socket");
     let listener = UnixListener::bind(&path).unwrap();
-    // SAFETY: `listener` is open, and the call shortens its queue alone, to the one connection that
-    // Linux lets wait for a listener whose backlog is 0.
-    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+    // SAFETY: `listener` is open, and the call shortens its queue alone, to a backlog of 1, which
+    // lets a few connections wait: POSIX leaves what a backlog of 0 means to the platform.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
     let address = SocketAddr::from_pathname(&path).unwrap();
 
     let mut waiting = Vec::new();
@@ -68,7 +93,10 @@ fn a_connection_waits_for_no_listener() {
             "the queue of the listener never filled"
         );
     };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    #[cfg(any(target_os = "freebsd", target_vendor = "apple"))]
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
     assert!(!waiting.is_empty());
 
     listener.accept().unwrap();
