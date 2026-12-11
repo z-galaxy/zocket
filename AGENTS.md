@@ -85,9 +85,10 @@ src/
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
-├── tests/connect.rs       # Those of connect_nonblocking
-├── tests/options.rs       # Those of the options of a socket
-└── tests/peer.rs          # Those of peer_credentials, on the platforms that tell the credentials
+├── tests/unix.rs          # Those of unix sockets: their reads and writes
+├── tests/unix/connect.rs  # Those of connect_nonblocking
+├── tests/unix/options.rs  # Those of the options of a socket
+└── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
                            # of a peer
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process
