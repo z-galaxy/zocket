@@ -3,9 +3,8 @@
 // unix platforms have.
 #![cfg_attr(not(unix), doc = include_str!("not-unix.md"))]
 #![doc(html_root_url = "https://docs.rs/zocket/0.2.0")]
-// The crate builds nothing on Windows, or on platforms that can't make a socket, such as WASI's
-// preview 1.
-#![cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))]
+// The crate builds nothing on platforms that can't make a socket, such as WASI's preview 1.
+#![cfg(any(unix, windows, all(target_os = "wasi", not(target_env = "p1"))))]
 #![deny(missing_docs, rust_2018_idioms)]
 
 #[cfg(unix)]

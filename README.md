@@ -38,8 +38,8 @@ A call waits only as long as the socket does: on a non-blocking socket, it fails
 [`WouldBlock`] if the socket isn't ready, and it is for the caller to wait until it is, with
 whatever async runtime it runs on, if any.
 
-zocket builds on unix, and on WASI's preview 2, where it has [`connect_tcp_nonblocking`] alone:
-elsewhere, it builds nothing.
+zocket builds on unix, and on Windows and WASI's preview 2, where it has [`connect_tcp_nonblocking`]
+alone: elsewhere, it builds nothing.
 
 ## Example
 

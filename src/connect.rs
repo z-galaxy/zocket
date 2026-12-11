@@ -1,10 +1,17 @@
 //! Connecting a socket without waiting for the connection to be made.
 
+#[cfg(windows)]
+mod windows;
+
 #[cfg(unix)]
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::{
-    io, mem,
+    io,
     net::{self, TcpStream},
+};
+#[cfg(not(windows))]
+use std::{
+    mem,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     ptr,
 };
@@ -82,8 +89,8 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixSt
 ///
 /// Like the sockets that std makes, the socket is close-on-exec on unix platforms, and on Apple's
 /// platforms, FreeBSD, NetBSD and DragonFly it has `SO_NOSIGPIPE` set, so that a write to it once
-/// its peer has gone fails rather than raise `SIGPIPE`. The returned stream stays non-blocking;
-/// [`TcpStream::set_nonblocking`] changes that.
+/// its peer has gone fails rather than raise `SIGPIPE`. On Windows, no child process inherits it.
+/// The returned stream stays non-blocking; [`TcpStream::set_nonblocking`] changes that.
 ///
 /// This makes one attempt to connect the socket, and the connection is usually still under way
 /// when this returns, as [`Connection::under_way`] tells: making it takes a round trip to the
@@ -115,6 +122,11 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixSt
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn connect_tcp_nonblocking(address: &net::SocketAddr) -> io::Result<Connection<TcpStream>> {
+    #[cfg(windows)]
+    {
+        windows::connect_tcp_nonblocking(address)
+    }
+    #[cfg(not(windows))]
     match address {
         net::SocketAddr::V4(address) => connect_tcp(libc::AF_INET, &sockaddr_in(address)),
         net::SocketAddr::V6(address) => connect_tcp(libc::AF_INET6, &sockaddr_in6(address)),
@@ -135,7 +147,7 @@ pub struct Connection<S> {
     /// The stream turns writable once the connection is made or has failed, and its `take_error`
     /// then tells if it failed. A connection that failed may be reported otherwise: on some
     /// platforms, Apple's among them, `poll(2)` reports the stream hung up (`POLLHUP`) rather than
-    /// writable.
+    /// writable, and on Windows, `select` reports it in its set of exceptions.
     ///
     /// A TCP connection is usually under way, as making it takes a round trip to the peer. Linux,
     /// Android, FreeBSD and Apple's platforms make a connection to a unix socket at once, or fail
@@ -144,6 +156,7 @@ pub struct Connection<S> {
 }
 
 /// Connects a new TCP socket of `family` to `addr`, an address of that family.
+#[cfg(not(windows))]
 fn connect_tcp<A>(family: libc::c_int, addr: &A) -> io::Result<Connection<TcpStream>> {
     let socket = socket(family)?;
     let under_way = connect_to(&socket, addr, size_of::<A>() as libc::socklen_t)?;
@@ -156,6 +169,7 @@ fn connect_tcp<A>(family: libc::c_int, addr: &A) -> io::Result<Connection<TcpStr
 
 /// A new stream socket of `family`, non-blocking, and close-on-exec where the platform runs
 /// programs, which has `SO_NOSIGPIPE` set where std sets it on the sockets that it makes.
+#[cfg(not(windows))]
 fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
     // SAFETY: The call has no preconditions.
     let fd = unsafe { libc::socket(family, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
@@ -218,6 +232,7 @@ fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
 
 /// Starts to connect `socket` to `addr`, of which the call reads `len` bytes, and tells whether the
 /// connection is still under way.
+#[cfg(not(windows))]
 fn connect_to<A>(socket: &OwnedFd, addr: &A, len: libc::socklen_t) -> io::Result<bool> {
     assert!(len as usize <= size_of::<A>());
     // SAFETY: `addr` holds at least the `len` bytes that the call reads, and `socket` stays open
@@ -237,6 +252,7 @@ fn connect_to<A>(socket: &OwnedFd, addr: &A, len: libc::socklen_t) -> io::Result
 }
 
 /// The `sockaddr_in` of `address`, as std builds it.
+#[cfg(not(windows))]
 fn sockaddr_in(address: &net::SocketAddrV4) -> libc::sockaddr_in {
     // SAFETY: All zeros is a valid `sockaddr_in`.
     let mut addr: libc::sockaddr_in = unsafe { mem::zeroed() };
@@ -250,6 +266,7 @@ fn sockaddr_in(address: &net::SocketAddrV4) -> libc::sockaddr_in {
 }
 
 /// The `sockaddr_in6` of `address`, as std builds it.
+#[cfg(not(windows))]
 fn sockaddr_in6(address: &net::SocketAddrV6) -> libc::sockaddr_in6 {
     // SAFETY: All zeros is a valid `sockaddr_in6`.
     let mut addr: libc::sockaddr_in6 = unsafe { mem::zeroed() };
@@ -279,6 +296,7 @@ fn sockaddr_in6(address: &net::SocketAddrV6) -> libc::sockaddr_in6 {
 const TYPE_FLAGS: libc::c_int = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
 /// None elsewhere, where the socket is made close-on-exec and non-blocking once it is made.
 #[cfg(not(any(
+    windows,
     target_os = "linux",
     target_os = "android",
     target_os = "freebsd",

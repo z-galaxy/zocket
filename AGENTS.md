@@ -23,9 +23,9 @@ Its API is about sockets alone, as its name says: what isn't goes elsewhere. It 
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
 `WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
 on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and on windows-sys instead on
-Windows, for Winsock. It builds on unix, and on WASI's preview 2, where it has
-`connect_tcp_nonblocking` alone (and `Connection`, which it returns): elsewhere, such as on
-Windows, or on WASI's preview 1, which can't make a socket, it builds nothing.
+Windows, for Winsock. It builds on unix, and on Windows and WASI's preview 2, where it has
+`connect_tcp_nonblocking` alone (and `Connection`, which it returns): elsewhere, such as on WASI's
+preview 1, which can't make a socket, it builds nothing.
 
 It is a single crate at the repository root — not a workspace.
 
@@ -51,8 +51,8 @@ CARGO_TARGET_WASM32_WASIP2_RUNNER="wasmtime run -S inherit-network" \
     cargo test --target wasm32-wasip2
 
 # Lint the builds for the other platforms, as CI does: each passes flags of its own to the calls,
-# and tells the credentials of a peer its own way. On WASI's preview 2, the crate builds its TCP
-# connect alone, and on Windows and WASI's preview 1, nothing.
+# and tells the credentials of a peer its own way. On Windows and WASI's preview 2, the crate builds
+# its TCP connect alone, and on WASI's preview 1, nothing.
 for target in i686-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-linux-android \
     x86_64-apple-darwin aarch64-apple-ios x86_64-unknown-freebsd x86_64-unknown-netbsd \
     x86_64-unknown-illumos x86_64-pc-solaris x86_64-unknown-redox x86_64-unknown-fuchsia \
@@ -70,6 +70,7 @@ done
 cargo doc
 cargo doc --target x86_64-apple-darwin
 cargo doc --target x86_64-unknown-freebsd
+cargo doc --target x86_64-pc-windows-msvc
 ```
 
 ## Architecture Overview
@@ -78,7 +79,7 @@ cargo doc --target x86_64-unknown-freebsd
 src/
 ├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
 │                          # unix
-├── not-unix.md            # The crate docs on WASI's preview 2
+├── not-unix.md            # The crate docs on Windows and WASI's preview 2
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -92,6 +93,7 @@ src/
 │                          # credentials hold
 ├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a
 │                          # connection that waits for no listener, or over TCP for no round trip
+├── connect/windows.rs     # [Windows] connect_tcp_nonblocking through Winsock, which std starts
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
 ├── tests.rs               # The unit tests, on sockets of the test process
@@ -104,6 +106,7 @@ src/
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process
 tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
+tests/winsock.rs           # [Windows] Winsock is started for the first socket of the process
 ```
 
 A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
@@ -125,11 +128,15 @@ its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands 
 that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as it does a send
 that would block, and says so (`Connection::under_way`): asking the socket for its peer afterwards
 can't tell such a connection from one that was made, as one that was made may have ended already,
-its peer gone. `connect_tcp_nonblocking` makes its socket the same way.
+its peer gone. `connect_tcp_nonblocking` makes its socket the same way, and on Windows as std makes
+its own: through `WSASocketW`, as a handle that no child process inherits. Winsock has to be started
+before a socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is
+unsafe to call from two threads at once on Wine, so std alone may call it, and zocket has it do so
+by making a socket of std's own before its first, as mio does.
 
-Each test under `tests/` lowers the limit of open FDs of its process, or counts the FDs that the
-process has open, so it is the only one of its file: each file is a binary of its own, which runs
-in a process of its own.
+Each test under `tests/` lowers the limit of open FDs of its process, counts the FDs that the
+process has open, or makes the first socket of its process, so it is the only one of its file: each
+file is a binary of its own, which runs in a process of its own.
 
 ## Development Guidelines
 
