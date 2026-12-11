@@ -66,22 +66,12 @@ use crate::address;
 /// ```
 pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection> {
     let (addr, len) = address::sockaddr_un(address)?;
-    let stream = socket()?;
-    // SAFETY: `addr` is an address of `len` bytes, which the call reads, and `stream` stays open
-    // for as long as the call lasts.
-    let ret = unsafe { libc::connect(stream.as_raw_fd(), ptr::from_ref(&addr).cast(), len) };
-    if ret < 0 {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::EINPROGRESS) {
-            return Err(error);
-        }
-    }
+    let socket = socket(libc::AF_UNIX)?;
+    let under_way = connect_to(&socket, &addr, len)?;
 
-    // A call that failed with `EINPROGRESS` left the connection under way, for the caller to wait
-    // out on the stream.
     Ok(Connection {
-        stream,
-        under_way: ret < 0,
+        stream: UnixStream::from(socket),
+        under_way,
     })
 }
 
@@ -102,16 +92,16 @@ pub struct Connection {
     pub under_way: bool,
 }
 
-/// A new unix stream socket, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set where
-/// std sets it on the sockets that it makes.
-fn socket() -> io::Result<UnixStream> {
+/// A new stream socket of `family`, non-blocking and close-on-exec, which has `SO_NOSIGPIPE` set
+/// where std sets it on the sockets that it makes.
+fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
     // SAFETY: The call has no preconditions.
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
+    let fd = unsafe { libc::socket(family, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: The call opened `fd` for this process, and nothing else owns it.
-    let socket = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
     if TYPE_FLAGS == 0 {
         // SAFETY: `socket` is open, and the call changes its flags alone, of which a new socket
         // has none to keep.
@@ -119,7 +109,18 @@ fn socket() -> io::Result<UnixStream> {
         if ret < 0 {
             return Err(io::Error::last_os_error());
         }
-        socket.set_nonblocking(true)?;
+        // SAFETY: `socket` is open, and the call only reads the flags of its status.
+        let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `socket` is open, and the call sets the flags of its status that it had, and
+        // `O_NONBLOCK`.
+        let ret =
+            unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        if ret < 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
 
     #[cfg(any(
@@ -147,6 +148,26 @@ fn socket() -> io::Result<UnixStream> {
     }
 
     Ok(socket)
+}
+
+/// Starts to connect `socket` to `addr`, of which the call reads `len` bytes, and tells whether the
+/// connection is still under way.
+fn connect_to<A>(socket: &OwnedFd, addr: &A, len: libc::socklen_t) -> io::Result<bool> {
+    assert!(len as usize <= size_of::<A>());
+    // SAFETY: `addr` holds at least the `len` bytes that the call reads, and `socket` stays open
+    // for as long as the call lasts.
+    let ret = unsafe { libc::connect(socket.as_raw_fd(), ptr::from_ref(addr).cast(), len) };
+    if ret == 0 {
+        return Ok(false);
+    }
+    let error = io::Error::last_os_error();
+    // A call that failed with `EINPROGRESS` left the connection under way, for the caller to wait
+    // out on the socket.
+    if error.raw_os_error() == Some(libc::EINPROGRESS) {
+        return Ok(true);
+    }
+
+    Err(error)
 }
 
 /// The flags of the type of a socket that make it non-blocking and close-on-exec as it is made, on
