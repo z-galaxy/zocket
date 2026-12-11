@@ -29,5 +29,6 @@ exclude = [
 # each in its own way.
 targets = ["x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-freebsd"]
 
-[target."cfg(unix)".dependencies]
+# WASI's preview 1 can't make a socket, so the crate builds nothing there.
+[target.'cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))'.dependencies]
 libc = "0.2.191"
