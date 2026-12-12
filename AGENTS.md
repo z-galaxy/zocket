@@ -141,8 +141,6 @@ file is a binary of its own, which runs in a process of its own.
 ## Development Guidelines
 
 - **MSRV**: 1.88.0, the lowest of those of zbus, busd, zlink, zoter and zruntime.
-- **Commit style**: Emoji prefix only, no package prefix — this is a single crate (e.g.,
-  "🐛 Close the file descriptors after one that the kernel dropped").
 - **Commit emoji**: copy the emoji that starts a commit message byte for byte from gimoji's
   [`emojis.json`](https://raw.githubusercontent.com/zeenix/gimoji/refs/heads/main/emojis.json)
   rather than typing it: some end with an invisible variation selector (U+FE0F), and commitlint
