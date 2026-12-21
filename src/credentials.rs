@@ -1,12 +1,8 @@
 //! The credentials that go along with messages on Linux and Android.
 
-use std::{
-    io,
-    os::fd::{AsFd, AsRawFd},
-    ptr,
-};
+use std::{io, os::fd::AsFd};
 
-use crate::{Gid, Pid, Uid};
+use crate::{Gid, Pid, Uid, options::setsockopt};
 
 /// The credentials of a process, as they go along with a message over a unix socket on Linux and
 /// Android: see [`Received::credentials`](crate::Received::credentials) and
@@ -34,20 +30,6 @@ pub struct Credentials {
 /// The error of the call, such as when `socket` is not a socket.
 pub fn set_pass_credentials(socket: impl AsFd, pass: bool) -> io::Result<()> {
     let value = libc::c_int::from(pass);
-    // SAFETY: `value` holds the `c_int` that the call reads, and `socket` stays open for as long as
-    // the call lasts.
-    let ret = unsafe {
-        libc::setsockopt(
-            socket.as_fd().as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PASSCRED,
-            ptr::from_ref(&value).cast(),
-            size_of::<libc::c_int>() as libc::socklen_t,
-        )
-    };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    Ok(())
+    // SAFETY: The option is a `c_int`.
+    unsafe { setsockopt(socket.as_fd(), libc::SOL_SOCKET, libc::SO_PASSCRED, &value) }
 }

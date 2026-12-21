@@ -88,7 +88,8 @@ src/
 │                          # set_pass_credentials
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
 ├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
-│                          # Domain and is_listening; the getsockopt that peer.rs reads through
+│                          # Domain and is_listening; the getsockopt that peer.rs reads through,
+│                          # and the setsockopt that credentials.rs sets through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
 ├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a

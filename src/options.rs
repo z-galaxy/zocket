@@ -201,3 +201,33 @@ pub(crate) unsafe fn getsockopt<T>(
     // makes sure that any bytes make a valid `T`.
     Ok(unsafe { value.assume_init() })
 }
+
+/// Sets the option `name` at `level` of `socket` to `value`.
+///
+/// # Safety
+///
+/// `T` has to be the type of the option.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) unsafe fn setsockopt<T>(
+    socket: BorrowedFd<'_>,
+    level: libc::c_int,
+    name: libc::c_int,
+    value: &T,
+) -> io::Result<()> {
+    // SAFETY: `value` holds the `T` that the call reads, and `socket` stays open for as long as the
+    // call lasts.
+    let ret = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            level,
+            name,
+            std::ptr::from_ref(value).cast(),
+            size_of::<T>() as libc::socklen_t,
+        )
+    };
+    if ret < 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
+}
