@@ -20,7 +20,8 @@ the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stab
 makes these calls on std's types, as safe functions:
 
 * [`recvmsg`] reads bytes from a socket, with the file descriptors that came along, and tells
-  whether the kernel dropped any of them.
+  whether the kernel dropped any of them. [`recvmsg_without_fds`] reads the bytes and discards the
+  file descriptors that come along, for a socket that takes none.
 * [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
   to the socket at an address, such as that of a service manager.
 * [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
@@ -65,6 +66,7 @@ assert_eq!(received.fds.len(), 1);
 ```
 
 [`recvmsg`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg.html
+[`recvmsg_without_fds`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg_without_fds.html
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
 [`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html

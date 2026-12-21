@@ -13,9 +13,10 @@ address, the sends with credentials pass those of the sender along on Linux and 
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
 that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
 the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
-Android, `set_pass_rights` has a socket refuse the file descriptors that its peer sends it, as a
-Varlink service whose methods take none has to (zlink).
+whether it is listening: busd checks these of the socket that systemd passes it.
+`recvmsg_without_fds` reads bytes without the file descriptors that come along, and on Linux and
+Android `set_pass_rights` has a socket refuse them, as a Varlink service or client that expects
+none has to (zlink).
 `connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
 connection, which busd uses to tell a stale socket file from one that another bus listens on, and
 zruntime to connect its async unix streams. `connect_tcp_nonblocking` connects a TCP socket without
@@ -82,7 +83,8 @@ src/
 ├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
 │                          # unix
 ├── not-unix.md            # The crate docs on Windows and WASI's preview 2
-├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes
+├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes;
+│                          # recvmsg_without_fds, a read that takes no FDs
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── control.rs             # The control messages: their buffer, written for a send and read after
 │                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
@@ -109,11 +111,21 @@ src/
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process
 tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
+tests/without_fds.rs       # [unix] A read without FDs leaves none of those that came along open
 tests/winsock.rs           # [Windows] Winsock is started for the first socket of the process
 ```
 
 A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
 and pidfds too, and a send takes no more FDs than that, so a read never drops FDs for want of room.
+A read without FDs (`recvmsg_without_fds`) has room on Linux and Android for the credentials alone,
+which has the kernel close the FDs rather than give them to the process, but where the socket
+doesn't ask for credentials: the kernel then puts a few FDs in their room. Elsewhere it has the room
+of any read, as not every kernel closes the FDs that a read has no room for. It closes whatever FDs
+it takes, and sets `Received::control_truncated` where it does. The kernel sets the flag too where
+it drops other control data for want of room, so the flag doesn't tell alone that the peer sent
+FDs. On Linux, it writes a timestamp (`SO_TIMESTAMP` and the like, which datagram and seqpacket
+sockets get) before the credentials, so that the timestamp takes their room and the credentials are
+dropped, and a pidfd after them, so that the pidfd is dropped.
 Each FD that a read hands out is close-on-exec: `MSG_CMSG_CLOEXEC` makes it so where the platform
 has it, and `fcntl` otherwise, right after the read. Where the kernel drops some of the FDs, as
 Linux does those beyond the limit of open FDs of the process, a read hands out those before the

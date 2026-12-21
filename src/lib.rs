@@ -36,7 +36,7 @@ pub use peer::{PeerCredentials, peer_credentials};
 #[cfg(unix)]
 mod recv;
 #[cfg(unix)]
-pub use recv::{Received, recvmsg};
+pub use recv::{Received, recvmsg, recvmsg_without_fds};
 #[cfg(unix)]
 mod send;
 #[cfg(any(target_os = "linux", target_os = "android"))]

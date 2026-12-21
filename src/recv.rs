@@ -3,7 +3,7 @@
 use std::{
     io::{self, IoSliceMut},
     mem,
-    os::fd::{AsFd, AsRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
 };
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -53,9 +53,64 @@ use crate::control;
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn recvmsg(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<Received> {
-    let socket = socket.as_fd();
+    recv::<{ control::RECV_SPACE }>(socket.as_fd(), buffer)
+}
+
+/// Receives bytes from the unix socket `socket` into `buffer`, as [`recvmsg`] does, but none of the
+/// file descriptors that come along with them, for a socket that takes none.
+///
+/// On Linux and Android, the read has no room for them, so that the kernel closes them rather than
+/// give them to the process. Elsewhere, the read takes them, as not every kernel closes those that
+/// a read has no room for, and closes them. Either way, [`Received::fds`] is empty, and
+/// [`Received::control_truncated`] is set where some came along. It is also set where the kernel
+/// drops other control data for want of room (see below), so it doesn't tell alone that the peer
+/// sent file descriptors.
+///
+/// On Linux and Android, the read has room for the credentials of the sender alone, which a socket
+/// that asks for them gets (see `set_pass_credentials`). The kernel gives the process a few file
+/// descriptors in that room where the socket doesn't, and this closes them too. Other control data
+/// that the socket asks for takes room too, and the kernel drops what doesn't fit. It writes a
+/// timestamp (`SO_TIMESTAMP`), which datagram and seqpacket sockets get, before the credentials,
+/// and the file descriptor of the sender's process (`SO_PASSPIDFD`) after them, so that a
+/// timestamp takes the room of the credentials, which the kernel then drops. A socket that gets
+/// timestamps and needs the credentials is read with [`recvmsg`], which has room for both. Neither
+/// function hands out timestamps or pidfds.
+///
+/// # Errors
+///
+/// As [`recvmsg`]'s.
+///
+/// # Example
+///
+/// ```
+/// use std::{
+///     io::IoSlice,
+///     os::{fd::AsFd, unix::net::UnixStream},
+/// };
+///
+/// let (client, server) = UnixStream::pair()?;
+/// let (pipe, _) = std::io::pipe()?;
+/// zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()])?;
+///
+/// let mut buffer = [0; 16];
+/// let received = zocket::recvmsg_without_fds(&server, &mut buffer)?;
+/// assert_eq!(&buffer[..received.len], b"hello");
+/// assert!(received.fds.is_empty());
+/// assert!(received.control_truncated);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn recvmsg_without_fds(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<Received> {
+    let mut received = recv::<{ control::RECV_SPACE_WITHOUT_FDS }>(socket.as_fd(), buffer)?;
+    received.control_truncated |= !received.fds.is_empty();
+    received.fds.clear();
+
+    Ok(received)
+}
+
+/// Receives bytes from `socket` into `buffer`, with room for `N` bytes of control messages.
+fn recv<const N: usize>(socket: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result<Received> {
     let mut iov = [IoSliceMut::new(buffer)];
-    let mut control = control::Buffer::<{ control::RECV_SPACE }>::new();
+    let mut control = control::Buffer::<N>::new();
     // SAFETY: All zeros is a valid `msghdr`: null pointers, zero lengths, and the padding that some
     // platforms have.
     let mut msg: libc::msghdr = unsafe { mem::zeroed() };
@@ -63,7 +118,7 @@ pub fn recvmsg(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<Received> {
     msg.msg_iov = iov.as_mut_ptr().cast();
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = control::RECV_SPACE as _;
+    msg.msg_controllen = N as _;
 
     // SAFETY: `msg` points to `iov`, which points to `buffer`, and to `control`, each with room for
     // as many bytes as it says, all of which outlive the call, and `socket` stays open for as long
@@ -120,8 +175,16 @@ pub struct Received {
     /// The bytes of a stream that don't fit in the buffer stay in the socket for the next read, so
     /// a read of a stream socket is never truncated.
     pub truncated: bool,
-    /// Whether the kernel dropped some of the control data that came along with the bytes: file
-    /// descriptors, which are then missing from [`fds`](Self::fds), or credentials.
+    /// Whether some of the control data that came along with the bytes was dropped: file
+    /// descriptors, which are then missing from [`fds`](Self::fds), credentials, or other control
+    /// data that the socket asks for.
+    ///
+    /// The kernel drops what a read has no room for. That can be control data that the kernel adds
+    /// itself for a socket that asks for it, such as a timestamp (`SO_TIMESTAMP`) or the file
+    /// descriptor of the sender's process (`SO_PASSPIDFD`), above all in a read of
+    /// [`recvmsg_without_fds`], which has little room on Linux and Android. That function also
+    /// sets this where it closes the file descriptors that came along. So this can be set where
+    /// the peer sent no file descriptors, and doesn't tell alone that it did.
     ///
     /// On Linux and Android, the kernel drops the file descriptors that it can't give the process,
     /// such as when the process has as many open as its limit (`RLIMIT_NOFILE`) allows, or when a
