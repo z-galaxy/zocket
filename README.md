@@ -28,6 +28,8 @@ makes these calls on std's types, as safe functions:
 * [`socket_type`] tells the type of a socket, and on Linux and Android [`socket_domain`] tells its
   domain and [`is_listening`] whether it is listening: checks for a socket that another process
   passes, such as a service manager.
+* On Linux and Android, [`set_pass_rights`] has a socket refuse the file descriptors that its peer
+  sends it.
 * [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
   the listener to accept the connection, so a listener that has stopped accepting can't block the
   caller.
@@ -69,6 +71,7 @@ assert_eq!(received.fds.len(), 1);
 [`socket_type`]: https://docs.rs/zocket/latest/zocket/fn.socket_type.html
 [`socket_domain`]: https://docs.rs/zocket/latest/zocket/fn.socket_domain.html
 [`is_listening`]: https://docs.rs/zocket/latest/zocket/fn.is_listening.html
+[`set_pass_rights`]: https://docs.rs/zocket/latest/zocket/fn.set_pass_rights.html
 [`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
 [`connect_tcp_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_tcp_nonblocking.html
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock

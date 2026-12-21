@@ -13,7 +13,9 @@ address, the sends with credentials pass those of the sender along on Linux and 
 `peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
 that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
 the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it.
+whether it is listening: busd checks these of the socket that systemd passes it. On Linux and
+Android, `set_pass_rights` has a socket refuse the file descriptors that its peer sends it, as a
+Varlink service whose methods take none has to (zlink).
 `connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
 connection, which busd uses to tell a stale socket file from one that another bus listens on, and
 zruntime to connect its async unix streams. `connect_tcp_nonblocking` connects a TCP socket without
@@ -88,8 +90,8 @@ src/
 │                          # set_pass_credentials
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
 ├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
-│                          # Domain and is_listening; the getsockopt that peer.rs reads through,
-│                          # and the setsockopt that credentials.rs sets through
+│                          # Domain, is_listening and set_pass_rights; the getsockopt that peer.rs
+│                          # reads through, and the setsockopt that credentials.rs sets through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
 ├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a

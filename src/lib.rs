@@ -26,7 +26,7 @@ pub use ids::{Gid, Pid, Uid};
 #[cfg(unix)]
 mod options;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use options::{Domain, is_listening, socket_domain};
+pub use options::{Domain, is_listening, set_pass_rights, socket_domain};
 #[cfg(unix)]
 pub use options::{SocketType, socket_type};
 #[cfg(unix)]
