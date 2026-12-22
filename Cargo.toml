@@ -39,4 +39,4 @@ targets = [
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Networking_WinSock"] }
