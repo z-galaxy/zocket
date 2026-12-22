@@ -26,7 +26,7 @@ pub use ids::{Gid, Pid, Uid};
 #[cfg(unix)]
 mod options;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use options::{Domain, is_listening, socket_domain};
+pub use options::{Domain, is_listening, set_pass_rights, socket_domain};
 #[cfg(unix)]
 pub use options::{SocketType, socket_type};
 #[cfg(unix)]
@@ -36,7 +36,7 @@ pub use peer::{PeerCredentials, peer_credentials};
 #[cfg(unix)]
 mod recv;
 #[cfg(unix)]
-pub use recv::{Received, recvmsg};
+pub use recv::{Received, recvmsg, recvmsg_without_fds};
 #[cfg(unix)]
 mod send;
 #[cfg(any(target_os = "linux", target_os = "android"))]

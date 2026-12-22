@@ -278,6 +278,15 @@ impl<const N: usize> Buffer<N> {
     }
 }
 
+/// The room for the control messages that a read without file descriptors takes: on Linux and
+/// Android, that of the credentials of the sender alone, as the kernel closes the file descriptors
+/// that a read has no room for, rather than give them to the process; elsewhere, that of a read
+/// with them, as not every kernel closes those, and the read closes them itself.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const RECV_SPACE_WITHOUT_FDS: usize = CREDENTIALS_SPACE;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) const RECV_SPACE_WITHOUT_FDS: usize = RECV_SPACE;
+
 /// The room for the control messages that a read takes: [`MAX_FDS`] file descriptors and, on Linux
 /// and Android, the credentials of the sender and file descriptors of its process and of its
 /// thread, which the kernel passes along to a socket that asks for them.

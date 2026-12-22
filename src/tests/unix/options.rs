@@ -99,3 +99,77 @@ fn a_socket_listens_once_it_is_told_to() {
     let error = is_listening(super::pipe()).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(libc::ENOTSOCK));
 }
+
+/// A unix socket that takes no file descriptors fails their sends, where the kernel has the option,
+/// and goes on taking bytes alone, and file descriptors again once it is told to.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
+    use std::{io::IoSlice, os::fd::AsFd};
+
+    use crate::{recvmsg, sendmsg, set_pass_rights};
+
+    let (client, server) = UnixStream::pair().unwrap();
+    if !refuse_file_descriptors(&server) {
+        return;
+    }
+    let fd = super::pipe();
+
+    let error = sendmsg(&client, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    sendmsg(&client, &[IoSlice::new(b"y")], &[]).unwrap();
+    let mut buffer = [0; 2];
+    let received = recvmsg(&server, &mut buffer).unwrap();
+    assert_eq!(&buffer[..received.len], b"y");
+
+    set_pass_rights(&server, true).unwrap();
+    sendmsg(&client, &[IoSlice::new(b"z")], &[fd.as_fd()]).unwrap();
+    let received = recvmsg(&server, &mut buffer).unwrap();
+    assert_eq!(&buffer[..received.len], b"z");
+    assert_eq!(received.fds.len(), 1);
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let error = set_pass_rights(&listener, false).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+}
+
+/// A connection takes file descriptors as its listener did when the connection was made.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_connection_takes_file_descriptors_as_its_listener_did() {
+    use std::{
+        io::IoSlice,
+        os::{fd::AsFd, unix::net::UnixListener},
+    };
+
+    use crate::sendmsg;
+
+    let dir = super::TempDir::new();
+    let path = dir.0.join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let early = UnixStream::connect(&path).unwrap();
+    if !refuse_file_descriptors(&listener) {
+        return;
+    }
+    let late = UnixStream::connect(&path).unwrap();
+    let _accepted = [listener.accept().unwrap(), listener.accept().unwrap()];
+    let fd = super::pipe();
+
+    sendmsg(&early, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap();
+    let error = sendmsg(&late, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
+/// Has `socket` take no file descriptors, and tells whether it does, which it does but where the
+/// kernel has no such option, before Linux 6.16.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn refuse_file_descriptors(socket: &impl std::os::fd::AsFd) -> bool {
+    match crate::set_pass_rights(socket, false) {
+        Ok(()) => true,
+        Err(e) => {
+            assert_eq!(e.raw_os_error(), Some(libc::ENOPROTOOPT), "{e}");
+
+            false
+        }
+    }
+}

@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::is_cloexec;
-use crate::{MAX_FDS, recvmsg, sendmsg, sendmsg_to};
+use crate::{MAX_FDS, recvmsg, recvmsg_without_fds, sendmsg, sendmsg_to};
 
 mod connect;
 mod options;
@@ -42,6 +42,29 @@ fn file_descriptors_go_along_with_the_bytes() {
     let received = recvmsg(&server, &mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b", world");
     assert!(received.fds.is_empty());
+}
+
+/// A read without file descriptors takes the bytes that came along with some, and tells that some
+/// came along.
+#[test]
+fn a_read_without_file_descriptors_takes_the_bytes_alone() {
+    let (client, server) = UnixStream::pair().unwrap();
+    let fd = pipe();
+
+    sendmsg(&client, &[IoSlice::new(b"hello")], &[fd.as_fd(); 8]).unwrap();
+    sendmsg(&client, &[IoSlice::new(b", world")], &[]).unwrap();
+
+    // On macOS and FreeBSD, the first read can also take bytes of the second write, so it has room
+    // for the five bytes sent with the file descriptors alone.
+    let mut buffer = [0; 5];
+    let received = recvmsg_without_fds(&server, &mut buffer).unwrap();
+    assert_eq!(&buffer[..received.len], b"hello");
+    assert!(received.fds.is_empty());
+    assert!(received.control_truncated);
+    let mut buffer = [0; 16];
+    let received = recvmsg_without_fds(&server, &mut buffer).unwrap();
+    assert_eq!(&buffer[..received.len], b", world");
+    assert!(!received.control_truncated);
 }
 
 /// The file descriptors that a read receives are close-on-exec, whatever they were in the sender.
@@ -319,7 +342,8 @@ fn a_datagram_goes_to_no_unnamed_address() {
 }
 
 /// On Linux, the credentials of the sender go along with each message that a socket that asks for
-/// them reads, whether the sender sent them or not, and with none that another socket reads.
+/// them reads, whether the sender sent them or not, or the read takes file descriptors or not, and
+/// with none that another socket reads.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
@@ -346,6 +370,12 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
     let no_pid = Credentials { pid: None, ..ours };
     let e = sendmsg_with_credentials(&client, &[IoSlice::new(b"x")], &[], &no_pid).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+
+    sendmsg(&client, &[IoSlice::new(b"fds")], &[fd.as_fd()]).unwrap();
+    let received = recvmsg_without_fds(&server, &mut [0; 3]).unwrap();
+    assert_eq!(received.credentials, Some(ours));
+    assert!(received.fds.is_empty());
+    assert!(received.control_truncated);
 }
 
 /// On FreeBSD and DragonFly, the credentials of the process go along with a message as the kernel

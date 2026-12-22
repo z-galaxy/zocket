@@ -1,5 +1,5 @@
-//! Socket options: the type of a socket, and on Linux and Android its domain and whether it is
-//! listening.
+//! Socket options: the type of a socket, and on Linux and Android its domain, whether it is
+//! listening, and whether it takes file descriptors.
 
 use std::{
     fmt, io,
@@ -88,6 +88,29 @@ pub fn is_listening(socket: impl AsFd) -> io::Result<bool> {
         .map(|listening| listening != 0)
 }
 
+/// Sets whether the unix socket `socket` takes the file descriptors that its peer sends it
+/// (`SO_PASSRIGHTS`), which it does unless this turns that off.
+///
+/// A send of file descriptors to a socket that doesn't take them fails with
+/// [`io::ErrorKind::PermissionDenied`] (`EPERM`), so that none are queued in it. A connection that
+/// a listening socket accepts takes them as the listener did when the client connected, which is
+/// before the listener accepts it: setting this on a listener leaves the connections that wait to
+/// be accepted as they are.
+///
+/// This function is only available on Linux and Android.
+///
+/// # Errors
+///
+/// The error of the call. It fails with `ENOPROTOOPT` where the kernel has no such option, before
+/// Linux 6.16, and with [`io::ErrorKind::Unsupported`] (`EOPNOTSUPP`) for a socket other than a
+/// unix one.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn set_pass_rights(socket: impl AsFd, pass: bool) -> io::Result<()> {
+    let value = libc::c_int::from(pass);
+    // SAFETY: The option is a `c_int`.
+    unsafe { setsockopt(socket.as_fd(), libc::SOL_SOCKET, SO_PASSRIGHTS, &value) }
+}
+
 /// The type of a socket, such as [`SocketType::STREAM`]: how the bytes go over it.
 ///
 /// Its [`Debug`](fmt::Debug) output is the name that the C library gives it, such as
@@ -169,6 +192,17 @@ impl fmt::Debug for Domain {
     }
 }
 
+/// The option that has a unix socket take the file descriptors that its peer sends it, which Linux
+/// has from 6.16 on, and which libc has for SPARC alone: 83 in `include/uapi/asm-generic/socket.h`
+/// of the kernel's sources, as on MIPS and PowerPC, which number some other options apart, and 92
+/// on SPARC (`arch/sparc/include/uapi/asm/socket.h`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SO_PASSRIGHTS: libc::c_int = if cfg!(any(target_arch = "sparc", target_arch = "sparc64")) {
+    92
+} else {
+    83
+};
+
 /// The value of the option `name` at `level` of `socket`.
 ///
 /// # Safety
@@ -200,4 +234,34 @@ pub(crate) unsafe fn getsockopt<T>(
     // SAFETY: `value` was zeroed, the kernel wrote a `T` over it, or part of one, and the caller
     // makes sure that any bytes make a valid `T`.
     Ok(unsafe { value.assume_init() })
+}
+
+/// Sets the option `name` at `level` of `socket` to `value`.
+///
+/// # Safety
+///
+/// `T` has to be the type of the option.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) unsafe fn setsockopt<T>(
+    socket: BorrowedFd<'_>,
+    level: libc::c_int,
+    name: libc::c_int,
+    value: &T,
+) -> io::Result<()> {
+    // SAFETY: `value` holds the `T` that the call reads, and `socket` stays open for as long as the
+    // call lasts.
+    let ret = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            level,
+            name,
+            std::ptr::from_ref(value).cast(),
+            size_of::<T>() as libc::socklen_t,
+        )
+    };
+    if ret < 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
 }

@@ -20,7 +20,8 @@ the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stab
 makes these calls on std's types, as safe functions:
 
 * [`recvmsg`] reads bytes from a socket, with the file descriptors that came along, and tells
-  whether the kernel dropped any of them.
+  whether the kernel dropped any of them. [`recvmsg_without_fds`] reads the bytes and discards the
+  file descriptors that come along, for a socket that takes none.
 * [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
   to the socket at an address, such as that of a service manager.
 * [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
@@ -28,6 +29,8 @@ makes these calls on std's types, as safe functions:
 * [`socket_type`] tells the type of a socket, and on Linux and Android [`socket_domain`] tells its
   domain and [`is_listening`] whether it is listening: checks for a socket that another process
   passes, such as a service manager.
+* On Linux and Android, [`set_pass_rights`] has a socket refuse the file descriptors that its peer
+  sends it.
 * [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
   the listener to accept the connection, so a listener that has stopped accepting can't block the
   caller.
@@ -63,12 +66,14 @@ assert_eq!(received.fds.len(), 1);
 ```
 
 [`recvmsg`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg.html
+[`recvmsg_without_fds`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg_without_fds.html
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
 [`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html
 [`socket_type`]: https://docs.rs/zocket/latest/zocket/fn.socket_type.html
 [`socket_domain`]: https://docs.rs/zocket/latest/zocket/fn.socket_domain.html
 [`is_listening`]: https://docs.rs/zocket/latest/zocket/fn.is_listening.html
+[`set_pass_rights`]: https://docs.rs/zocket/latest/zocket/fn.set_pass_rights.html
 [`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
 [`connect_tcp_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_tcp_nonblocking.html
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock
