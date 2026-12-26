@@ -34,6 +34,10 @@ targets = [
     "x86_64-pc-windows-msvc",
 ]
 
+[lints.clippy]
+# Use `<module>/mod.rs` when a module has submodules in separate files.
+self_named_module_files = "warn"
+
 # WASI's preview 1 can't make a socket, so the crate builds nothing there.
 [target.'cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))'.dependencies]
 libc = "0.2.191"
