@@ -96,14 +96,14 @@ src/
 │                          # reads through, and the setsockopt that credentials.rs sets through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect.rs             # connect_nonblocking, connect_tcp_nonblocking and Connection: a
+├── connect/mod.rs         # connect_nonblocking, connect_tcp_nonblocking and Connection: a
 │                          # connection that waits for no listener, or over TCP for no round trip
 ├── connect/windows.rs     # [Windows] connect_tcp_nonblocking through Winsock, which std starts
 ├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
 │                          # connect_nonblocking
-├── tests.rs               # The unit tests, on sockets of the test process
+├── tests/mod.rs           # The unit tests, on sockets of the test process
 ├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
-├── tests/unix.rs          # [unix] Those of unix sockets: their reads and writes
+├── tests/unix/mod.rs      # [unix] Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
 ├── tests/unix/options.rs  # Those of the options of a socket
 └── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
