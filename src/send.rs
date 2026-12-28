@@ -14,7 +14,7 @@ use std::{
 use crate::Credentials;
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
 use crate::Socket;
-use crate::{MAX_FDS, address, control};
+use crate::{address, control};
 
 /// Sends the bytes of `buffers`, in order, over `socket`, with the file descriptors `fds` along
 /// with them.
@@ -188,13 +188,6 @@ pub fn sendmsg_with_credentials(
     fds: &[BorrowedFd<'_>],
     credentials: &Credentials,
 ) -> io::Result<usize> {
-    if credentials.pid.is_none() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "credentials without a process ID can't go along with a message",
-        ));
-    }
-
     send(socket.as_fd(), buffers, fds, None, Some(credentials))
 }
 
@@ -221,18 +214,12 @@ pub fn sendmsg_with_own_credentials(
     buffers: &[IoSlice<'_>],
     fds: &[BorrowedFd<'_>],
 ) -> io::Result<usize> {
-    if cfg!(target_os = "dragonfly") && !fds.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "DragonFly passes no credentials along with file descriptors",
-        ));
-    }
-
     send(socket.as_fd(), buffers, fds, None, true)
 }
 
 /// Sends the bytes of `buffers` over `socket`, to `address` if given, with `fds` and the
-/// credentials along with them: see [`control::write`] for the credentials.
+/// credentials along with them: `credentials` on Linux and Android, and those of the process on
+/// FreeBSD and DragonFly if `own_credentials` is set.
 fn send(
     socket: BorrowedFd<'_>,
     buffers: &[IoSlice<'_>],
@@ -241,22 +228,18 @@ fn send(
     #[cfg(any(target_os = "linux", target_os = "android"))] credentials: Option<&Credentials>,
     #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))] own_credentials: bool,
 ) -> io::Result<usize> {
-    if fds.len() > MAX_FDS {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "more file descriptors than a read has room for",
-        ));
+    let mut control = control::Outgoing::new();
+    control.push_fds(fds)?;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Some(credentials) = credentials {
+        control.push_credentials(*credentials)?;
+    }
+    #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
+    if own_credentials {
+        control.push_own_credentials()?;
     }
     let address = address.map(address::sockaddr_un).transpose()?;
-    let mut control = control::Buffer::<{ control::SEND_SPACE }>::new();
-    let control_len = control::write(
-        &mut control,
-        fds,
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        credentials,
-        #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
-        own_credentials,
-    );
+    let control_len = control.len();
     let has_bytes = buffers.iter().any(|buffer| !buffer.is_empty());
     if control_len > 0 && !has_bytes {
         return Err(io::Error::new(

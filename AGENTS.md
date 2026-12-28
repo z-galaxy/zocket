@@ -93,8 +93,8 @@ src/
 ├── recv.rs                # A read, and Received: what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
-├── control.rs             # The control messages: their buffer, written for a send and read after
-│                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
+├── control.rs             # Outgoing and Incoming, the control messages of a send and of a read:
+│                          # their buffer, and the flags of the calls (the unsafe code of CMSG_*)
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message
 ├── peer.rs                # PeerCredentials, which each platform tells its own way
 ├── options.rs             # SocketType and, on Linux and Android, Domain: what the options of a

@@ -16,3 +16,24 @@ pub struct Credentials {
     /// The ID of the group.
     pub gid: Gid,
 }
+
+impl Credentials {
+    /// The credentials `ucred`, as the kernel tells them.
+    pub(crate) fn from_ucred(ucred: libc::ucred) -> Self {
+        Self {
+            pid: Pid::from_pid_t(ucred.pid),
+            uid: Uid::from_raw(ucred.uid),
+            gid: Gid::from_raw(ucred.gid),
+        }
+    }
+
+    /// The credentials, as the kernel takes them, or `None` if they have no process ID.
+    pub(crate) fn to_ucred(self) -> Option<libc::ucred> {
+        Some(libc::ucred {
+            // A `pid_t` holds any `Pid`.
+            pid: self.pid?.as_raw() as libc::pid_t,
+            uid: self.uid.as_raw(),
+            gid: self.gid.as_raw(),
+        })
+    }
+}

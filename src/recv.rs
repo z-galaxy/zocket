@@ -94,15 +94,15 @@ impl Socket<BorrowedFd<'_>> {
         };
         // SAFETY: `msg` is what the call returned, with the control messages that it wrote, and the
         // file descriptors in them, which nothing owns yet.
-        let read = unsafe { control::read(&msg) };
+        let incoming = unsafe { control::Incoming::read(&msg) };
 
         Ok(Received {
             len,
-            fds: read.fds,
+            fds: incoming.fds,
             truncated: msg.msg_flags & libc::MSG_TRUNC != 0,
-            control_truncated: read.dropped || msg.msg_flags & libc::MSG_CTRUNC != 0,
+            control_truncated: incoming.dropped || msg.msg_flags & libc::MSG_CTRUNC != 0,
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            credentials: read.credentials,
+            credentials: incoming.credentials,
         })
     }
 }
