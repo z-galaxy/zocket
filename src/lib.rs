@@ -10,7 +10,6 @@
 #![cfg(any(unix, windows, all(target_os = "wasi", not(target_env = "p1"))))]
 #![deny(missing_docs, rust_2018_idioms)]
 
-#[cfg(unix)]
 mod address;
 mod connect;
 #[cfg(unix)]

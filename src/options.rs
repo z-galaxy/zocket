@@ -140,7 +140,15 @@ where
     /// # Safety
     ///
     /// `T` has to be the type of the option.
-    #[cfg(any(target_os = "linux", target_os = "android", test))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        test
+    ))]
     pub(crate) unsafe fn set_option<T>(
         &self,
         level: libc::c_int,

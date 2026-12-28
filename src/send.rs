@@ -7,10 +7,9 @@ use std::{
         fd::{AsRawFd, BorrowedFd},
         unix::net::SocketAddr,
     },
-    ptr,
 };
 
-use crate::{Message, Socket, address, control, message::Bytes};
+use crate::{Message, Socket, address::Address, control, message::Bytes};
 
 impl Socket<BorrowedFd<'_>> {
     /// Sends `message`, to the socket at `address` if given, and otherwise to the peer of this one.
@@ -29,7 +28,7 @@ impl Socket<BorrowedFd<'_>> {
         if message.has_own_credentials() {
             control.push_own_credentials()?;
         }
-        let address = address.map(address::sockaddr_un).transpose()?;
+        let address = address.map(Address::try_from).transpose()?;
 
         let buffer;
         let buffers = match message.bytes {
@@ -64,9 +63,9 @@ impl Socket<BorrowedFd<'_>> {
         // SAFETY: All zeros is a valid `msghdr`: null pointers, zero lengths, and the padding that
         // some platforms have.
         let mut msg: libc::msghdr = unsafe { mem::zeroed() };
-        if let Some((address, len)) = &address {
-            msg.msg_name = ptr::from_ref(address).cast_mut().cast();
-            msg.msg_namelen = *len;
+        if let Some(address) = &address {
+            msg.msg_name = address.as_ptr().cast_mut().cast();
+            msg.msg_namelen = address.len() as _;
         }
         // `IoSlice` has the layout of an `iovec` on unix.
         msg.msg_iov = buffers.as_ptr().cast_mut().cast();

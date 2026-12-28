@@ -1,5 +1,7 @@
 //! Connecting a socket without waiting for the connection to be made.
 
+#[cfg(not(windows))]
+mod posix;
 #[cfg(windows)]
 mod windows;
 
@@ -9,15 +11,17 @@ use std::{
     io,
     net::{self, TcpStream},
 };
-#[cfg(not(windows))]
-use std::{
-    mem,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    ptr,
-};
 
-#[cfg(unix)]
-use crate::address;
+#[cfg(not(windows))]
+use libc::{AF_INET, AF_INET6};
+#[cfg(windows)]
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+
+#[cfg(not(windows))]
+use self::posix::StreamSocket;
+#[cfg(windows)]
+use self::windows::StreamSocket;
+use crate::address::Address;
 
 /// Connects a new non-blocking unix stream socket to `address`, without waiting for the listener
 /// to accept the connection.
@@ -74,14 +78,9 @@ use crate::address;
 /// ```
 #[cfg(unix)]
 pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixStream>> {
-    let (addr, len) = address::sockaddr_un(address)?;
-    let socket = socket(libc::AF_UNIX)?;
-    let under_way = connect_to(&socket, &addr, len)?;
+    let address = Address::try_from(address)?;
 
-    Ok(Connection {
-        stream: UnixStream::from(socket),
-        under_way,
-    })
+    StreamSocket::new(libc::AF_UNIX)?.connect(&address)
 }
 
 /// Connects a new non-blocking TCP socket to `address`, without waiting for the connection to be
@@ -122,14 +121,13 @@ pub fn connect_nonblocking(address: &SocketAddr) -> io::Result<Connection<UnixSt
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn connect_tcp_nonblocking(address: &net::SocketAddr) -> io::Result<Connection<TcpStream>> {
-    #[cfg(windows)]
-    {
-        windows::connect_tcp_nonblocking(address)
-    }
-    #[cfg(not(windows))]
     match address {
-        net::SocketAddr::V4(address) => connect_tcp(libc::AF_INET, &sockaddr_in(address)),
-        net::SocketAddr::V6(address) => connect_tcp(libc::AF_INET6, &sockaddr_in6(address)),
+        net::SocketAddr::V4(address) => {
+            StreamSocket::new(AF_INET)?.connect(&Address::from(address))
+        }
+        net::SocketAddr::V6(address) => {
+            StreamSocket::new(AF_INET6)?.connect(&Address::from(address))
+        }
     }
 }
 
@@ -154,158 +152,3 @@ pub struct Connection<S> {
     /// it, so there that one is never under way.
     pub under_way: bool,
 }
-
-/// Connects a new TCP socket of `family` to `addr`, an address of that family.
-#[cfg(not(windows))]
-fn connect_tcp<A>(family: libc::c_int, addr: &A) -> io::Result<Connection<TcpStream>> {
-    let socket = socket(family)?;
-    let under_way = connect_to(&socket, addr, size_of::<A>() as libc::socklen_t)?;
-
-    Ok(Connection {
-        stream: TcpStream::from(socket),
-        under_way,
-    })
-}
-
-/// A new stream socket of `family`, non-blocking, and close-on-exec where the platform runs
-/// programs, which has `SO_NOSIGPIPE` set where std sets it on the sockets that it makes.
-#[cfg(not(windows))]
-fn socket(family: libc::c_int) -> io::Result<OwnedFd> {
-    // SAFETY: The call has no preconditions.
-    let fd = unsafe { libc::socket(family, libc::SOCK_STREAM | TYPE_FLAGS, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: The call opened `fd` for this process, and nothing else owns it.
-    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
-    if TYPE_FLAGS == 0 {
-        // WASI runs no programs, so nothing is to be closed on their start there.
-        #[cfg(unix)]
-        {
-            // SAFETY: `socket` is open, and the call changes its flags alone, of which a new
-            // socket has none to keep.
-            let ret = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-            if ret < 0 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        // SAFETY: `socket` is open, and the call only reads the flags of its status.
-        let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
-        if flags < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `socket` is open, and the call sets the flags of its status that it had, and
-        // `O_NONBLOCK`.
-        let ret =
-            unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) };
-        if ret < 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        let on: libc::c_int = 1;
-        // SAFETY: `SO_NOSIGPIPE` reads an `int` from where the call points, which `on` is, and
-        // `socket` stays open for as long as the call lasts.
-        let ret = unsafe {
-            libc::setsockopt(
-                socket.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_NOSIGPIPE,
-                ptr::from_ref(&on).cast(),
-                size_of_val(&on) as libc::socklen_t,
-            )
-        };
-        if ret < 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-
-    Ok(socket)
-}
-
-/// Starts to connect `socket` to `addr`, of which the call reads `len` bytes, and tells whether the
-/// connection is still under way.
-#[cfg(not(windows))]
-fn connect_to<A>(socket: &OwnedFd, addr: &A, len: libc::socklen_t) -> io::Result<bool> {
-    assert!(len as usize <= size_of::<A>());
-    // SAFETY: `addr` holds at least the `len` bytes that the call reads, and `socket` stays open
-    // for as long as the call lasts.
-    let ret = unsafe { libc::connect(socket.as_raw_fd(), ptr::from_ref(addr).cast(), len) };
-    if ret == 0 {
-        return Ok(false);
-    }
-    let error = io::Error::last_os_error();
-    // A call that failed with `EINPROGRESS` left the connection under way, for the caller to wait
-    // out on the socket.
-    if error.raw_os_error() == Some(libc::EINPROGRESS) {
-        return Ok(true);
-    }
-
-    Err(error)
-}
-
-/// The `sockaddr_in` of `address`, as std builds it.
-#[cfg(not(windows))]
-fn sockaddr_in(address: &net::SocketAddrV4) -> libc::sockaddr_in {
-    // SAFETY: All zeros is a valid `sockaddr_in`.
-    let mut addr: libc::sockaddr_in = unsafe { mem::zeroed() };
-    addr.sin_family = libc::AF_INET as libc::sa_family_t;
-    addr.sin_port = address.port().to_be();
-    // The octets are in the order of the network, as the address is held, so they are taken as
-    // they are.
-    addr.sin_addr.s_addr = u32::from_ne_bytes(address.ip().octets());
-
-    addr
-}
-
-/// The `sockaddr_in6` of `address`, as std builds it.
-#[cfg(not(windows))]
-fn sockaddr_in6(address: &net::SocketAddrV6) -> libc::sockaddr_in6 {
-    // SAFETY: All zeros is a valid `sockaddr_in6`.
-    let mut addr: libc::sockaddr_in6 = unsafe { mem::zeroed() };
-    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-    addr.sin6_port = address.port().to_be();
-    addr.sin6_flowinfo = address.flowinfo();
-    addr.sin6_addr.s6_addr = address.ip().octets();
-    addr.sin6_scope_id = address.scope_id();
-
-    addr
-}
-
-/// The flags of the type of a socket that make it non-blocking and close-on-exec as it is made, on
-/// the platforms where std makes its sockets close-on-exec so and libc has both flags.
-#[cfg(any(
-    target_os = "linux",
-    target_os = "android",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "illumos",
-    target_os = "solaris",
-    target_os = "hurd",
-    target_os = "cygwin",
-))]
-const TYPE_FLAGS: libc::c_int = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
-/// None elsewhere, where the socket is made close-on-exec and non-blocking once it is made.
-#[cfg(not(any(
-    windows,
-    target_os = "linux",
-    target_os = "android",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "illumos",
-    target_os = "solaris",
-    target_os = "hurd",
-    target_os = "cygwin",
-)))]
-const TYPE_FLAGS: libc::c_int = 0;
