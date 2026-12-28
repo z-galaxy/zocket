@@ -13,7 +13,7 @@ use std::{
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::Credentials;
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
-use crate::room;
+use crate::Socket;
 use crate::{MAX_FDS, address, control};
 
 /// Sends the bytes of `buffers`, in order, over `socket`, with the file descriptors `fds` along
@@ -301,9 +301,9 @@ fn send(
     #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
     if control_len > 0
         && let Err(e) = &sent
-        && room::is_lacking(e, socket, control_len, buffers.len())?
+        && Socket::new(socket).lacks_room(e, control_len, buffers.len())?
     {
-        return room::wait_and_send(socket, send);
+        return Socket::new(socket).wait_and_send(send);
     }
 
     sent
