@@ -69,11 +69,12 @@ fn a_connection_goes_to_the_listener() {
 /// or, on Windows, once `select` reports it in its set of exceptions.
 #[test]
 fn a_port_that_no_one_listens_on_refuses_connections() {
-    // A listener that goes leaves its port to no one.
-    let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // No one listens on the port of a client, and no other test gets it while the client is open.
+    // The port of a listener that was closed is not as safe: DragonFly closes sockets in the
+    // background, so the listener can still take the connection.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let address = client.local_addr().unwrap();
 
     let error = match Connection::tcp(&address) {
         Ok(connection) => {
