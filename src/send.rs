@@ -208,12 +208,22 @@ pub fn sendmsg_with_credentials(
 ///
 /// As [`sendmsg`], whose [`io::ErrorKind::InvalidInput`] error for no bytes goes for the
 /// credentials as for file descriptors.
+///
+/// DragonFly passes no file descriptors along with credentials. There, a send of both fails with an
+/// [`io::ErrorKind::InvalidInput`] error.
 #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
 pub fn sendmsg_with_own_credentials(
     socket: impl AsFd,
     buffers: &[IoSlice<'_>],
     fds: &[BorrowedFd<'_>],
 ) -> io::Result<usize> {
+    if cfg!(target_os = "dragonfly") && !fds.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "DragonFly passes no credentials along with file descriptors",
+        ));
+    }
+
     send(socket.as_fd(), buffers, fds, None, true)
 }
 

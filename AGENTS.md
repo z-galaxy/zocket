@@ -141,6 +141,9 @@ the kernel less than a `sendmsg(2)`: it copies in no message header and no array
 of no FDs is a write of a socket of any domain, which zbus makes on its TCP sockets for that flag,
 so nothing in a send may take the socket for a unix one.
 
+DragonFly's kernel takes only the first control message of a send, and drops the rest without an
+error. So a send of both FDs and credentials fails there, before it sends anything.
+
 On Linux, a read on a unix stream socket whose peer closed with bytes of ours unread fails with
 `ECONNRESET` once it has read what the peer sent. `recvmsg` takes this for the end of the input. The
 reset of a TCP connection can lose bytes that the peer sent, so there `recvmsg` fails with the

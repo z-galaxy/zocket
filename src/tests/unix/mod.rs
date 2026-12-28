@@ -400,23 +400,66 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
 }
 
 /// On FreeBSD and DragonFly, the credentials of the process go along with a message as the kernel
-/// attaches them, and its reader reads the bytes all the same.
+/// attaches them. Its reader reads the bytes all the same.
 #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
 #[test]
 fn own_credentials_go_along_with_a_message() {
-    use crate::sendmsg_with_own_credentials;
+    use crate::{control::recv_credentials, sendmsg_with_own_credentials};
 
     let (client, server) = UnixStream::pair().unwrap();
-    let fd = pipe();
+    let buffers = [IoSlice::new(b"\0")];
 
-    let sent = sendmsg_with_own_credentials(&client, &[IoSlice::new(b"\0")], &[fd.as_fd()]);
-    assert_eq!(sent.unwrap(), 1);
+    sendmsg(&client, &buffers, &[]).unwrap();
+    assert!(recv_credentials(server.as_fd()).is_none());
 
+    sendmsg_with_own_credentials(&client, &buffers, &[]).unwrap();
+    let credentials = recv_credentials(server.as_fd()).unwrap();
+    assert_eq!(credentials.cmcred_pid.unsigned_abs(), std::process::id());
+
+    sendmsg_with_own_credentials(&client, &buffers, &[]).unwrap();
     let mut buffer = [1; 4];
     let received = recvmsg(&server, &mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"\0");
-    assert_eq!(received.fds.len(), 1);
     assert!(!received.control_truncated);
+}
+
+/// On FreeBSD, both file descriptors and the credentials of the process go along with a message.
+#[cfg(target_os = "freebsd")]
+#[test]
+fn file_descriptors_go_along_with_own_credentials() {
+    use crate::{control::recv_credentials, sendmsg_with_own_credentials};
+
+    let (client, server) = UnixStream::pair().unwrap();
+    let fd = pipe();
+    let (buffers, fds) = ([IoSlice::new(b"\0")], [fd.as_fd()]);
+
+    sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap();
+    assert!(recv_credentials(server.as_fd()).is_some());
+
+    sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap();
+    let received = recvmsg(&server, &mut [1; 4]).unwrap();
+    let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+    assert_eq!(inodes, [inode(&fd)]);
+    assert!(!received.control_truncated);
+}
+
+/// On DragonFly, a send of both file descriptors and the credentials of the process fails, and
+/// sends nothing: the kernel would drop the credentials.
+#[cfg(target_os = "dragonfly")]
+#[test]
+fn no_file_descriptors_go_along_with_own_credentials() {
+    use crate::sendmsg_with_own_credentials;
+
+    let (client, server) = UnixStream::pair().unwrap();
+    server.set_nonblocking(true).unwrap();
+    let fd = pipe();
+    let (buffers, fds) = ([IoSlice::new(b"\0")], [fd.as_fd()]);
+
+    let e = sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+
+    let e = recvmsg(&server, &mut [1; 4]).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 }
 
 /// On Linux, the credentials of this process, as they go along with its messages.
