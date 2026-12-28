@@ -241,7 +241,7 @@ pub(crate) unsafe fn getsockopt<T>(
 /// # Safety
 ///
 /// `T` has to be the type of the option.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 pub(crate) unsafe fn setsockopt<T>(
     socket: BorrowedFd<'_>,
     level: libc::c_int,

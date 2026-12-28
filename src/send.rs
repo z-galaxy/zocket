@@ -12,6 +12,8 @@ use std::{
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::Credentials;
+#[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
+use crate::room;
 use crate::{MAX_FDS, address, control};
 
 /// Sends the bytes of `buffers`, in order, over `socket`, with the file descriptors `fds` along
@@ -28,7 +30,18 @@ use crate::{MAX_FDS, address, control};
 /// fails with [`io::ErrorKind::Interrupted`] if a signal interrupts it, having sent nothing.
 ///
 /// A stream socket may take only some of the bytes. Once it took any, the file descriptors went
-/// along with them, so the rest goes without them.
+/// along with them, so the rest goes without them. As long as it has too little room for all of the
+/// file descriptors, it takes nothing, like a socket without any room.
+///
+/// On Apple's platforms, a unix stream socket without room never turns writable if the receive
+/// buffer of its peer is smaller than its own low-water mark (`SO_SNDLOWAT`). In that case, call
+/// this again after a while, rather than wait for that.
+///
+/// The kernels of Apple's platforms and NetBSD fail a send with `EMSGSIZE` if the socket has too
+/// little room left for the control data. This waits for room then, or fails with
+/// [`io::ErrorKind::WouldBlock`]. But if the control data is at least as large as the low-water
+/// mark, this returns the error without another try. So don't lower the mark of a socket that you
+/// send file descriptors over.
 ///
 /// File descriptors go only along with bytes, so a send of them with no bytes fails, on a socket of
 /// any type: a stream socket would drop them on Linux, and on FreeBSD pass them along with no
@@ -262,12 +275,24 @@ fn send(
         msg.msg_controllen = control_len as _;
     }
 
-    // SAFETY: `msg` points to `address`, `buffers` and `control`, which hold as many bytes as it
-    // says and outlive the call, which only reads them, and `socket` stays open for as long as the
-    // call lasts.
-    let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &msg, control::SEND_FLAGS) };
+    let send = || {
+        // SAFETY: `msg` points to `address`, `buffers` and `control`, which hold as many bytes as
+        // it says and outlive the call, which only reads them, and `socket` stays open for as long
+        // as the call lasts.
+        let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &msg, control::SEND_FLAGS) };
 
-    outcome(sent, has_bytes)
+        outcome(sent, has_bytes)
+    };
+    let sent = send();
+    #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
+    if control_len > 0
+        && let Err(e) = &sent
+        && room::is_lacking(e, socket, control_len, buffers.len())?
+    {
+        return room::wait_and_send(socket, send);
+    }
+
+    sent
 }
 
 /// Sends `bytes` over `socket`, with nothing along with them.

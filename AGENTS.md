@@ -86,6 +86,7 @@ src/
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes;
 │                          # recvmsg_without_fds, a read that takes no FDs
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
+├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
 ├── control.rs             # The control messages: their buffer, written for a send and read after
 │                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
@@ -93,7 +94,8 @@ src/
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
 ├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
 │                          # Domain, is_listening and set_pass_rights; the getsockopt that peer.rs
-│                          # reads through, and the setsockopt that credentials.rs sets through
+│                          # and room.rs read through, and the setsockopt that credentials.rs sets
+│                          # through
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
 ├── connect/mod.rs         # connect_nonblocking, connect_tcp_nonblocking and Connection: a
@@ -106,8 +108,9 @@ src/
 ├── tests/unix/mod.rs      # [unix] Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
 ├── tests/unix/options.rs  # Those of the options of a socket
-└── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
-                           # of a peer
+├── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
+│                          # of a peer
+└── tests/unix/room.rs     # Those of sends of FDs that wait for room in the socket
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process
 tests/pidfd.rs             # [Linux] The sender's pidfd, which SO_PASSPIDFD passes along, is closed
@@ -148,6 +151,19 @@ its own: through `WSASocketW`, as a handle that no child process inherits. Winso
 before a socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is
 unsafe to call from two threads at once on Wine, so std alone may call it, and zocket has it do so
 by making a socket of std's own before its first, as mio does.
+
+The kernels of Apple's platforms and NetBSD fail a send with `EMSGSIZE` if its control data takes
+more room than a stream socket has left, even on a blocking socket. A send of FDs then waits for
+room itself (`room.rs`), or fails with `WouldBlock` on a non-blocking socket. It sleeps and tries
+again rather than `poll` for `POLLOUT`: on Apple's platforms, a unix socket never turns writable if
+the receive buffer of its peer is smaller than its own low-water mark (`SO_SNDLOWAT`). It tries for
+the last time when the write timeout of the socket (`SO_SNDTIMEO`) is over, and then fails with
+`WouldBlock` too. That try can take longer than the timeout: once there is room for the control
+data, the kernel itself waits for room for the bytes, and starts the timeout again each time that
+the peer reads. If the control data is at least as large as the low-water mark, the send returns the
+`EMSGSIZE` of the kernel without another try: that one could find room for the control data alone,
+and the kernel would then send the FDs without any bytes. The mark is 2048 bytes or more, unless the
+program lowers it or makes the send buffer smaller.
 
 Each test under `tests/` lowers the limit of open FDs of its process, counts the FDs that the
 process has open, or makes the first socket of its process, so it is the only one of its file: each

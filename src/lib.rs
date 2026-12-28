@@ -40,6 +40,8 @@ pub use peer::{PeerCredentials, peer_credentials};
 mod recv;
 #[cfg(unix)]
 pub use recv::{Received, recvmsg, recvmsg_without_fds};
+#[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
+mod room;
 #[cfg(unix)]
 mod send;
 #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -17,6 +17,7 @@ use crate::{MAX_FDS, recvmsg, recvmsg_without_fds, sendmsg, sendmsg_to};
 mod connect;
 mod options;
 mod peer;
+mod room;
 
 /// The bytes of all the buffers of a send come out in order, with the file descriptors that went
 /// along, in the order that they were sent.
