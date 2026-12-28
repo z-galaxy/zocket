@@ -139,18 +139,23 @@ where the platform has it, so that a send to a peer that is gone fails with `EPI
 raise `SIGPIPE`. A `sendmsg` of bytes alone, from one buffer at most, is a `send(2)`, which costs
 the kernel less than a `sendmsg(2)`: it copies in no message header and no array of buffers. A send
 of no FDs is a write of a socket of any domain, which zbus makes on its TCP sockets for that flag,
-so nothing in a send may take the socket for a unix one. On Linux, a read on a stream socket whose
-peer closed with bytes of ours unread fails with `ECONNRESET` once it has read what the peer sent,
-which `recvmsg` takes for the end of the input. `connect_nonblocking` makes its socket as std makes
-its own, close-on-exec and with `SO_NOSIGPIPE` set where std sets it, and hands out a connection
-that the platform leaves under way (`EINPROGRESS`) for the caller to wait out, as it does a send
-that would block, and says so (`Connection::under_way`): asking the socket for its peer afterwards
-can't tell such a connection from one that was made, as one that was made may have ended already,
-its peer gone. `connect_tcp_nonblocking` makes its socket the same way, and on Windows as std makes
-its own: through `WSASocketW`, as a handle that no child process inherits. Winsock has to be started
-before a socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is
-unsafe to call from two threads at once on Wine, so std alone may call it, and zocket has it do so
-by making a socket of std's own before its first, as mio does.
+so nothing in a send may take the socket for a unix one.
+
+On Linux, a read on a unix stream socket whose peer closed with bytes of ours unread fails with
+`ECONNRESET` once it has read what the peer sent. `recvmsg` takes this for the end of the input. The
+reset of a TCP connection can lose bytes that the peer sent, so there `recvmsg` fails with the
+error.
+
+`connect_nonblocking` makes its socket as std makes its own, close-on-exec and with `SO_NOSIGPIPE`
+set where std sets it, and hands out a connection that the platform leaves under way (`EINPROGRESS`)
+for the caller to wait out, as it does a send that would block, and says so
+(`Connection::under_way`): asking the socket for its peer afterwards can't tell such a connection
+from one that was made, as one that was made may have ended already, its peer gone.
+`connect_tcp_nonblocking` makes its socket the same way, and on Windows as std makes its own:
+through `WSASocketW`, as a handle that no child process inherits. Winsock has to be started before a
+socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is unsafe to call
+from two threads at once on Wine, so std alone may call it, and zocket has it do so by making a
+socket of std's own before its first, as mio does.
 
 The kernels of Apple's platforms and NetBSD fail a send with `EMSGSIZE` if its control data takes
 more room than a stream socket has left, even on a blocking socket. A send of FDs then waits for

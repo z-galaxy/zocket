@@ -20,8 +20,9 @@ use crate::control;
 ///
 /// On a stream socket, 0 bytes, with room for some in `buffer`, is the end of the input: the peer
 /// closed its end, and all that it sent was read. On Linux and Android, a peer that closes its end
-/// without reading all that it was sent makes a read of a stream socket fail with `ECONNRESET` once
-/// all that it sent was read, which this returns as 0 bytes too.
+/// without reading all that it was sent makes a read of a unix stream socket fail with `ECONNRESET`
+/// once all that it sent was read. This returns 0 bytes then too. If the peer resets a TCP
+/// connection, this fails with the error. Such a reset can lose bytes that the peer sent.
 ///
 /// The file descriptors are close-on-exec, so that no program that the process executes inherits
 /// them. Apple's platforms, and some others, such as Solaris, have no way to receive them so: there
@@ -126,14 +127,14 @@ fn recv<const N: usize>(socket: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result
     let len = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut msg, control::RECV_FLAGS) };
     let Ok(len) = usize::try_from(len) else {
         let e = io::Error::last_os_error();
-        // A read of nothing is the end of the input, as with any other stream socket, which the
-        // caller tells apart from an error. On Linux, a peer that closes its socket while bytes
-        // that it was sent are still unread in it makes a read fail with ECONNRESET instead, but on
-        // a stream socket only once the reads before it took all that the peer sent, and the reads
-        // after it read nothing: that is the end of the input too, with nothing lost. A socket of
-        // datagrams fails so before its datagrams are read, which the reads after it take.
+        // On Linux, a peer that closes its end with bytes of ours unread in it makes our read fail
+        // with ECONNRESET. A unix stream socket fails so only once the reads before took all that
+        // the peer sent, and the reads after it read nothing. So this is the end of the input, with
+        // nothing lost. A socket of datagrams fails so before its datagrams are read, and the reset
+        // of a TCP connection can lose bytes that the peer sent. Those are errors.
         #[cfg(any(target_os = "linux", target_os = "android"))]
         if e.raw_os_error() == Some(libc::ECONNRESET)
+            && crate::socket_domain(socket).ok() == Some(crate::Domain::UNIX)
             && crate::socket_type(socket).ok() == Some(crate::SocketType::STREAM)
         {
             return Ok(Received {

@@ -150,6 +150,26 @@ fn a_stream_peer_that_closed_with_bytes_unread_is_the_end_of_the_input() {
     assert!(received.fds.is_empty());
 }
 
+/// A reset of a TCP connection can lose bytes that the peer sent. So a read then fails, rather than
+/// tell the end of the input.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_reset_of_a_tcp_connection_is_an_error() {
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    {
+        let (server, _) = listener.accept().unwrap();
+        sendmsg(&client, &[IoSlice::new(b"unread")], &[]).unwrap();
+        // The peer closes its end only once the bytes came, so that it resets the connection.
+        assert_eq!(server.peek(&mut [0; 1]).unwrap(), 1);
+    }
+
+    let e = recvmsg(&client, &mut [0; 16]).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+}
+
 /// On Linux, a read of a socket of datagrams in sequence fails with `ECONNRESET` once the peer
 /// closed its end with datagrams that it was sent unread, before the datagrams that the peer sent,
 /// which the reads after it take: that is no end of the input.
