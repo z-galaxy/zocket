@@ -67,6 +67,8 @@ use crate::{MAX_FDS, address, control};
 ///     os::{fd::AsFd, unix::net::UnixStream},
 /// };
 ///
+/// use zocket::Socket;
+///
 /// let (client, server) = UnixStream::pair()?;
 /// let (pipe, _) = std::io::pipe()?;
 ///
@@ -75,7 +77,7 @@ use crate::{MAX_FDS, address, control};
 /// assert_eq!(sent, 5);
 ///
 /// let mut buffer = [0; 16];
-/// let received = zocket::recvmsg(&server, &mut buffer)?;
+/// let received = Socket::new(&server).recv(&mut buffer)?;
 /// assert_eq!(&buffer[..received.len], b"hello");
 /// assert_eq!(received.fds.len(), 1);
 /// # Ok::<(), std::io::Error>(())
@@ -124,6 +126,8 @@ pub fn sendmsg(
 /// ```
 /// use std::{io::IoSlice, os::unix::net::UnixDatagram};
 ///
+/// use zocket::Socket;
+///
 /// let dir = std::env::temp_dir().join(format!("zocket-doc-{}", std::process::id()));
 /// std::fs::create_dir_all(&dir)?;
 /// let path = dir.join("socket");
@@ -135,7 +139,7 @@ pub fn sendmsg(
 /// zocket::sendmsg_to(&client, &[IoSlice::new(b"READY=1")], &[], &address)?;
 ///
 /// let mut buffer = [0; 16];
-/// let received = zocket::recvmsg(&server, &mut buffer)?;
+/// let received = Socket::new(&server).recv(&mut buffer)?;
 /// assert_eq!(&buffer[..received.len], b"READY=1");
 /// # std::fs::remove_dir_all(&dir)?;
 /// # Ok::<(), std::io::Error>(())

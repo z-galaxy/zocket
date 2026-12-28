@@ -20,7 +20,7 @@ fn a_socket_is_of_the_type_that_it_was_made_with() {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let (seqpacket, _) = super::seqpacket_pair();
-        assert_eq!(type_of(&seqpacket), SocketType::SEQPACKET);
+        assert_eq!(seqpacket.socket_type().unwrap(), SocketType::SEQPACKET);
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     assert_eq!(type_of(&listener), SocketType::STREAM);
@@ -108,9 +108,9 @@ fn a_socket_listens_once_it_is_told_to() {
 fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
     use std::io::IoSlice;
 
-    use crate::{recvmsg, sendmsg};
+    use crate::sendmsg;
 
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = super::stream_pair();
     if !refuse_file_descriptors(&server) {
         return;
     }
@@ -120,12 +120,12 @@ fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     sendmsg(&client, &[IoSlice::new(b"y")], &[]).unwrap();
     let mut buffer = [0; 2];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"y");
 
-    Socket::new(&server).set_pass_fds(true).unwrap();
+    server.set_pass_fds(true).unwrap();
     sendmsg(&client, &[IoSlice::new(b"z")], &[fd.as_fd()]).unwrap();
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"z");
     assert_eq!(received.fds.len(), 1);
 

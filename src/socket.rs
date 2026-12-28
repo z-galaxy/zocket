@@ -7,7 +7,7 @@ use std::{
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::{Domain, options::SO_PASSRIGHTS};
-use crate::{PeerCredentials, SocketType};
+use crate::{PeerCredentials, Received, SocketType, control};
 
 /// A socket, with calls that std has no stable API for.
 ///
@@ -43,6 +43,113 @@ where
     /// else fail.
     pub const fn new(socket: S) -> Self {
         Self(socket)
+    }
+
+    /// Receives bytes into `buffer`, with the file descriptors that come along with them.
+    ///
+    /// This is one read of the socket. It waits only as long as the socket does. On a non-blocking
+    /// socket, it fails with [`io::ErrorKind::WouldBlock`] if there is nothing to read. It is then
+    /// for the caller to wait until the socket is readable, and to call it again. It fails with
+    /// [`io::ErrorKind::Interrupted`] if a signal interrupts it, having read nothing.
+    ///
+    /// On a stream socket, 0 bytes, with room for some in `buffer`, is the end of the input: the
+    /// peer closed its end, and all that it sent was read. On Linux and Android, a peer that closes
+    /// its end without reading all that it was sent makes a read of a unix stream socket fail with
+    /// `ECONNRESET` once all that it sent was read. This returns 0 bytes then too. If the peer
+    /// resets a TCP connection, this fails with the error. Such a reset can lose bytes that the
+    /// peer sent.
+    ///
+    /// The file descriptors are close-on-exec, so that no program that the process executes
+    /// inherits them. Apple's platforms, and some others, such as Solaris, have no way to receive
+    /// them so. There, they are made close-on-exec right after the read, and a program that another
+    /// thread executes in between may inherit them.
+    ///
+    /// A read has room for [`MAX_FDS`](crate::MAX_FDS) file descriptors. It hands out no other
+    /// control data than these and, on Linux and Android, the credentials of the sender. The kernel
+    /// may pass along other file descriptors, such as that of the sender's process for a socket
+    /// that asks for it (`SO_PASSPIDFD`). The read closes these.
+    ///
+    /// # Errors
+    ///
+    /// The error of the read. On FreeBSD and Apple's platforms, a read fails if the kernel can't
+    /// give the process the file descriptors that came along with the bytes (see
+    /// [`Received::control_truncated`]).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::{io::IoSlice, os::unix::net::UnixDatagram};
+    ///
+    /// use zocket::Socket;
+    ///
+    /// let (client, server) = UnixDatagram::pair()?;
+    /// zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[])?;
+    ///
+    /// let mut buffer = [0; 4];
+    /// let received = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&buffer[..received.len], b"hell");
+    /// assert!(received.truncated);
+    /// assert!(received.fds.is_empty());
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn recv(&self, buffer: &mut [u8]) -> io::Result<Received> {
+        self.borrowed()
+            .recv_with_space::<{ control::RECV_SPACE }>(buffer)
+    }
+
+    /// Receives bytes into `buffer` as [`recv`](Self::recv) does, but closes the file descriptors
+    /// that come along with them. This is for a socket that expects none.
+    ///
+    /// [`Received::fds`] is always empty. [`Received::control_truncated`] is set if file
+    /// descriptors came along. The kernel also sets that flag if it drops other control data for
+    /// want of room. So the flag doesn't tell alone that the peer sent file descriptors.
+    ///
+    /// The read closes the file descriptors that the kernel gives the process. On Linux and
+    /// Android, these are a few at most, because the kernel closes the others itself. There,
+    /// `set_pass_fds` has a socket refuse file descriptors, so that none come along.
+    ///
+    /// On Linux and Android, the read has room for the credentials of the sender alone, for a
+    /// socket that asks for them (see `set_pass_credentials`). Other control data that the socket
+    /// asks for takes room too, and the kernel drops what doesn't fit. It writes a timestamp
+    /// (`SO_TIMESTAMP`) before the credentials, and the file descriptor of the sender's process
+    /// (`SO_PASSPIDFD`) after them. So a timestamp takes the room of the credentials, and the
+    /// kernel drops these. Datagram and seqpacket sockets get timestamps. If you need the
+    /// credentials that come over such a socket, read it with [`recv`](Self::recv). It has room for
+    /// both. Neither method hands out timestamps or pidfds.
+    ///
+    /// # Errors
+    ///
+    /// As [`recv`](Self::recv)'s.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::{
+    ///     io::IoSlice,
+    ///     os::{fd::AsFd, unix::net::UnixStream},
+    /// };
+    ///
+    /// use zocket::Socket;
+    ///
+    /// let (client, server) = UnixStream::pair()?;
+    /// let (pipe, _) = std::io::pipe()?;
+    /// zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()])?;
+    ///
+    /// let mut buffer = [0; 16];
+    /// let received = Socket::new(&server).recv_without_fds(&mut buffer)?;
+    /// assert_eq!(&buffer[..received.len], b"hello");
+    /// assert!(received.fds.is_empty());
+    /// assert!(received.control_truncated);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn recv_without_fds(&self, buffer: &mut [u8]) -> io::Result<Received> {
+        let mut received = self
+            .borrowed()
+            .recv_with_space::<{ control::RECV_SPACE_WITHOUT_FDS }>(buffer)?;
+        received.control_truncated |= !received.fds.is_empty();
+        received.fds.clear();
+
+        Ok(received)
     }
 
     /// The credentials of the peer of this unix socket: those that the process at the other end had
@@ -100,8 +207,7 @@ where
     }
 
     /// Sets whether this unix socket receives the credentials of the sender along with each message
-    /// (`SO_PASSCRED`). [`recvmsg`](crate::recvmsg) hands them out as
-    /// [`Received::credentials`](crate::Received::credentials).
+    /// (`SO_PASSCRED`). [`recv`](Self::recv) hands them out as [`Received::credentials`].
     ///
     /// This method is only available on Linux and Android.
     ///

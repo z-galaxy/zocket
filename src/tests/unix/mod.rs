@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::is_cloexec;
-use crate::{MAX_FDS, recvmsg, recvmsg_without_fds, sendmsg, sendmsg_to};
+use crate::{MAX_FDS, Socket, sendmsg, sendmsg_to};
 
 mod connect;
 mod options;
@@ -23,7 +23,7 @@ mod room;
 /// along, in the order that they were sent.
 #[test]
 fn file_descriptors_go_along_with_the_bytes() {
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let (first, second) = (pipe(), pipe());
 
     let bufs = [IoSlice::new(b"he"), IoSlice::new(b"llo")];
@@ -33,14 +33,14 @@ fn file_descriptors_go_along_with_the_bytes() {
     assert_eq!(sent, 7);
 
     let mut buffer = [0; 5];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"hello");
     let inodes: Vec<_> = received.fds.iter().map(inode).collect();
     assert_eq!(inodes, [inode(&first), inode(&second)]);
     assert!(!received.truncated);
     assert!(!received.control_truncated);
     let mut buffer = [0; 16];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b", world");
     assert!(received.fds.is_empty());
 }
@@ -49,7 +49,7 @@ fn file_descriptors_go_along_with_the_bytes() {
 /// came along.
 #[test]
 fn a_read_without_file_descriptors_takes_the_bytes_alone() {
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let fd = pipe();
 
     sendmsg(&client, &[IoSlice::new(b"hello")], &[fd.as_fd(); 8]).unwrap();
@@ -58,12 +58,12 @@ fn a_read_without_file_descriptors_takes_the_bytes_alone() {
     // On macOS and FreeBSD, the first read can also take bytes of the second write, so it has room
     // for the five bytes sent with the file descriptors alone.
     let mut buffer = [0; 5];
-    let received = recvmsg_without_fds(&server, &mut buffer).unwrap();
+    let received = server.recv_without_fds(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"hello");
     assert!(received.fds.is_empty());
     assert!(received.control_truncated);
     let mut buffer = [0; 16];
-    let received = recvmsg_without_fds(&server, &mut buffer).unwrap();
+    let received = server.recv_without_fds(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b", world");
     assert!(!received.control_truncated);
 }
@@ -71,12 +71,12 @@ fn a_read_without_file_descriptors_takes_the_bytes_alone() {
 /// The file descriptors that a read receives are close-on-exec, whatever they were in the sender.
 #[test]
 fn received_file_descriptors_are_close_on_exec() {
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let fd = pipe();
     set_cloexec(&fd, false);
 
     sendmsg(&client, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap();
-    let received = recvmsg(&server, &mut [0; 1]).unwrap();
+    let received = server.recv(&mut [0; 1]).unwrap();
 
     assert_eq!(received.fds.len(), 1);
     assert!(is_cloexec(&received.fds[0]));
@@ -86,25 +86,25 @@ fn received_file_descriptors_are_close_on_exec() {
 /// bytes of a stream that don't fit wait for the next read.
 #[test]
 fn a_read_truncates_datagrams_alone() {
-    let (client, server) = UnixDatagram::pair().unwrap();
+    let (client, server) = datagram_pair();
     sendmsg(&client, &[IoSlice::new(b"hello")], &[]).unwrap();
     sendmsg(&client, &[IoSlice::new(b"words")], &[]).unwrap();
 
     let mut buffer = [0; 4];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"hell");
     assert!(received.truncated);
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"word");
     assert!(received.truncated);
 
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     sendmsg(&client, &[IoSlice::new(b"hello")], &[]).unwrap();
 
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"hell");
     assert!(!received.truncated);
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"o");
     assert!(!received.truncated);
 }
@@ -114,16 +114,16 @@ fn a_read_truncates_datagrams_alone() {
 #[test]
 fn a_read_waits_only_as_the_socket_does() {
     let server = {
-        let (_client, server) = UnixStream::pair().unwrap();
-        server.set_nonblocking(true).unwrap();
+        let (_client, server) = stream_pair();
+        server.get_ref().set_nonblocking(true).unwrap();
 
-        let e = recvmsg(&server, &mut [0; 16]).unwrap_err();
+        let e = server.recv(&mut [0; 16]).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 
         server
     };
 
-    let received = recvmsg(&server, &mut [0; 16]).unwrap();
+    let received = server.recv(&mut [0; 16]).unwrap();
     assert_eq!(received.len, 0);
     assert!(received.fds.is_empty());
 }
@@ -135,7 +135,7 @@ fn a_read_waits_only_as_the_socket_does() {
 #[test]
 fn a_stream_peer_that_closed_with_bytes_unread_is_the_end_of_the_input() {
     let client = {
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, server) = stream_pair();
         sendmsg(&client, &[IoSlice::new(b"unread")], &[]).unwrap();
         sendmsg(&server, &[IoSlice::new(b"last")], &[]).unwrap();
 
@@ -143,9 +143,9 @@ fn a_stream_peer_that_closed_with_bytes_unread_is_the_end_of_the_input() {
     };
 
     let mut buffer = [0; 16];
-    let received = recvmsg(&client, &mut buffer).unwrap();
+    let received = client.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"last");
-    let received = recvmsg(&client, &mut buffer).unwrap();
+    let received = client.recv(&mut buffer).unwrap();
     assert_eq!(received.len, 0);
     assert!(received.fds.is_empty());
 }
@@ -166,7 +166,7 @@ fn a_reset_of_a_tcp_connection_is_an_error() {
         assert_eq!(server.peek(&mut [0; 1]).unwrap(), 1);
     }
 
-    let e = recvmsg(&client, &mut [0; 16]).unwrap_err();
+    let e = Socket::new(&client).recv(&mut [0; 16]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
 }
 
@@ -186,13 +186,13 @@ fn a_reset_comes_before_the_datagrams_of_the_peer() {
     };
 
     let mut buffer = [0; 16];
-    let e = recvmsg(&socket, &mut buffer).unwrap_err();
+    let e = socket.recv(&mut buffer).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
-    let received = recvmsg(&socket, &mut buffer).unwrap();
+    let received = socket.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"one");
-    let received = recvmsg(&socket, &mut buffer).unwrap();
+    let received = socket.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"two");
-    let received = recvmsg(&socket, &mut buffer).unwrap();
+    let received = socket.recv(&mut buffer).unwrap();
     assert_eq!(received.len, 0);
 }
 
@@ -244,15 +244,15 @@ fn a_write_to_a_peer_that_closed_its_end_raises_no_sigpipe() {
 /// A send of more file descriptors than a read has room for fails, and sends nothing.
 #[test]
 fn a_send_takes_no_more_file_descriptors_than_a_read_has_room_for() {
-    let (client, server) = UnixStream::pair().unwrap();
-    server.set_nonblocking(true).unwrap();
+    let (client, server) = stream_pair();
+    server.get_ref().set_nonblocking(true).unwrap();
     let fd = pipe();
 
     let fds = vec![fd.as_fd(); MAX_FDS + 1];
     let e = sendmsg(&client, &[IoSlice::new(b"x")], &fds).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
 
-    let e = recvmsg(&server, &mut [0; 16]).unwrap_err();
+    let e = server.recv(&mut [0; 16]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 }
 
@@ -262,8 +262,8 @@ fn a_send_takes_no_more_file_descriptors_than_a_read_has_room_for() {
 #[test]
 fn file_descriptors_go_along_with_bytes_alone() {
     let fd = pipe();
-    let (client, server) = UnixStream::pair().unwrap();
-    server.set_nonblocking(true).unwrap();
+    let (client, server) = stream_pair();
+    server.get_ref().set_nonblocking(true).unwrap();
 
     let e = sendmsg(&client, &[], &[fd.as_fd()]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
@@ -271,20 +271,20 @@ fn file_descriptors_go_along_with_bytes_alone() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(sendmsg(&client, &[], &[]).unwrap(), 0);
 
-    let e = recvmsg(&server, &mut [0; 16]).unwrap_err();
+    let e = server.recv(&mut [0; 16]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 
-    let (client, server) = UnixDatagram::pair().unwrap();
-    server.set_nonblocking(true).unwrap();
+    let (client, server) = datagram_pair();
+    server.get_ref().set_nonblocking(true).unwrap();
 
     let e = sendmsg(&client, &[], &[fd.as_fd()]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(sendmsg(&client, &[], &[]).unwrap(), 0);
 
-    let received = recvmsg(&server, &mut [0; 16]).unwrap();
+    let received = server.recv(&mut [0; 16]).unwrap();
     assert_eq!(received.len, 0);
     assert!(received.fds.is_empty());
-    let e = recvmsg(&server, &mut [0; 16]).unwrap_err();
+    let e = server.recv(&mut [0; 16]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 }
 
@@ -312,11 +312,11 @@ fn bytes_alone_go_over_a_tcp_socket() {
 #[test]
 fn a_datagram_goes_to_its_address() {
     let dir = TempDir::new();
-    let server = UnixDatagram::bind(dir.0.join("socket")).unwrap();
+    let server = Socket::new(UnixDatagram::bind(dir.0.join("socket")).unwrap());
     let client = UnixDatagram::unbound().unwrap();
     let fd = pipe();
 
-    let address = server.local_addr().unwrap();
+    let address = server.get_ref().local_addr().unwrap();
     let sent = sendmsg_to(
         &client,
         &[IoSlice::new(b"READY=1")],
@@ -327,7 +327,7 @@ fn a_datagram_goes_to_its_address() {
     assert_eq!(sent, 7);
 
     let mut buffer = [0; 16];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"READY=1");
     let inodes: Vec<_> = received.fds.iter().map(inode).collect();
     assert_eq!(inodes, [inode(&fd)]);
@@ -341,13 +341,13 @@ fn a_datagram_goes_to_its_abstract_address() {
 
     let name = format!("zocket-test-{}", std::process::id());
     let address = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
-    let server = UnixDatagram::bind_addr(&address).unwrap();
+    let server = Socket::new(UnixDatagram::bind_addr(&address).unwrap());
     let client = UnixDatagram::unbound().unwrap();
 
     sendmsg_to(&client, &[IoSlice::new(b"hello")], &[], &address).unwrap();
 
     let mut buffer = [0; 16];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"hello");
 }
 
@@ -368,23 +368,23 @@ fn a_datagram_goes_to_no_unnamed_address() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
-    use crate::{Credentials, Socket, sendmsg_with_credentials};
+    use crate::{Credentials, sendmsg_with_credentials};
 
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let ours = own_credentials();
 
     sendmsg(&client, &[IoSlice::new(b"before")], &[]).unwrap();
-    let received = recvmsg(&server, &mut [0; 6]).unwrap();
+    let received = server.recv(&mut [0; 6]).unwrap();
     assert_eq!(received.credentials, None);
 
-    Socket::new(&server).set_pass_credentials(true).unwrap();
+    server.set_pass_credentials(true).unwrap();
     sendmsg(&client, &[IoSlice::new(b"after")], &[]).unwrap();
-    let received = recvmsg(&server, &mut [0; 5]).unwrap();
+    let received = server.recv(&mut [0; 5]).unwrap();
     assert_eq!(received.credentials, Some(ours));
 
     let fd = pipe();
     sendmsg_with_credentials(&client, &[IoSlice::new(b"given")], &[fd.as_fd()], &ours).unwrap();
-    let received = recvmsg(&server, &mut [0; 5]).unwrap();
+    let received = server.recv(&mut [0; 5]).unwrap();
     assert_eq!(received.credentials, Some(ours));
     assert_eq!(received.fds.len(), 1);
 
@@ -393,7 +393,7 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
 
     sendmsg(&client, &[IoSlice::new(b"fds")], &[fd.as_fd()]).unwrap();
-    let received = recvmsg_without_fds(&server, &mut [0; 3]).unwrap();
+    let received = server.recv_without_fds(&mut [0; 3]).unwrap();
     assert_eq!(received.credentials, Some(ours));
     assert!(received.fds.is_empty());
     assert!(received.control_truncated);
@@ -404,21 +404,21 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
 #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
 #[test]
 fn own_credentials_go_along_with_a_message() {
-    use crate::{control::recv_credentials, sendmsg_with_own_credentials};
+    use crate::sendmsg_with_own_credentials;
 
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let buffers = [IoSlice::new(b"\0")];
 
     sendmsg(&client, &buffers, &[]).unwrap();
-    assert!(recv_credentials(server.as_fd()).is_none());
+    assert!(server.borrowed().recv_credentials().is_none());
 
     sendmsg_with_own_credentials(&client, &buffers, &[]).unwrap();
-    let credentials = recv_credentials(server.as_fd()).unwrap();
+    let credentials = server.borrowed().recv_credentials().unwrap();
     assert_eq!(credentials.cmcred_pid.unsigned_abs(), std::process::id());
 
     sendmsg_with_own_credentials(&client, &buffers, &[]).unwrap();
     let mut buffer = [1; 4];
-    let received = recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"\0");
     assert!(!received.control_truncated);
 }
@@ -427,17 +427,17 @@ fn own_credentials_go_along_with_a_message() {
 #[cfg(target_os = "freebsd")]
 #[test]
 fn file_descriptors_go_along_with_own_credentials() {
-    use crate::{control::recv_credentials, sendmsg_with_own_credentials};
+    use crate::sendmsg_with_own_credentials;
 
-    let (client, server) = UnixStream::pair().unwrap();
+    let (client, server) = stream_pair();
     let fd = pipe();
     let (buffers, fds) = ([IoSlice::new(b"\0")], [fd.as_fd()]);
 
     sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap();
-    assert!(recv_credentials(server.as_fd()).is_some());
+    assert!(server.borrowed().recv_credentials().is_some());
 
     sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap();
-    let received = recvmsg(&server, &mut [1; 4]).unwrap();
+    let received = server.recv(&mut [1; 4]).unwrap();
     let inodes: Vec<_> = received.fds.iter().map(inode).collect();
     assert_eq!(inodes, [inode(&fd)]);
     assert!(!received.control_truncated);
@@ -450,15 +450,15 @@ fn file_descriptors_go_along_with_own_credentials() {
 fn no_file_descriptors_go_along_with_own_credentials() {
     use crate::sendmsg_with_own_credentials;
 
-    let (client, server) = UnixStream::pair().unwrap();
-    server.set_nonblocking(true).unwrap();
+    let (client, server) = stream_pair();
+    server.get_ref().set_nonblocking(true).unwrap();
     let fd = pipe();
     let (buffers, fds) = ([IoSlice::new(b"\0")], [fd.as_fd()]);
 
     let e = sendmsg_with_own_credentials(&client, &buffers, &fds).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
 
-    let e = recvmsg(&server, &mut [1; 4]).unwrap_err();
+    let e = server.recv(&mut [1; 4]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 }
 
@@ -475,10 +475,24 @@ fn own_credentials() -> crate::Credentials {
     }
 }
 
+/// A pair of connected stream sockets.
+fn stream_pair() -> (Socket<UnixStream>, Socket<UnixStream>) {
+    let (first, second) = UnixStream::pair().unwrap();
+
+    (Socket::new(first), Socket::new(second))
+}
+
+/// A pair of connected sockets of datagrams.
+fn datagram_pair() -> (Socket<UnixDatagram>, Socket<UnixDatagram>) {
+    let (first, second) = UnixDatagram::pair().unwrap();
+
+    (Socket::new(first), Socket::new(second))
+}
+
 /// A pair of connected sockets of datagrams in sequence (`SOCK_SEQPACKET`), which std doesn't
 /// make.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
+fn seqpacket_pair() -> (Socket<OwnedFd>, Socket<OwnedFd>) {
     use std::os::fd::FromRawFd;
 
     let mut fds = [0; 2];
@@ -494,7 +508,9 @@ fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     assert_eq!(ret, 0, "{}", io::Error::last_os_error());
 
     // SAFETY: The call opened both file descriptors for this process, and nothing else owns them.
-    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+    let (first, second) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+
+    (Socket::new(first), Socket::new(second))
 }
 
 /// The set of signals that holds `signal` alone.

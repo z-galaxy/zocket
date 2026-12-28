@@ -410,46 +410,48 @@ const SCM_PIDFD: c_int = 4;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const SCM_PIDFD_THREAD: c_int = 5;
 
-/// Reads a byte from `socket`, for a test. The output is the credentials that came along with it
-/// (`SCM_CREDS`), if any. The reads of the crate hand out none on these platforms.
 #[cfg(all(test, any(target_os = "freebsd", target_os = "dragonfly")))]
-pub(crate) fn recv_credentials(socket: BorrowedFd<'_>) -> Option<libc::cmsgcred> {
-    let mut byte = [0];
-    let mut iov = std::io::IoSliceMut::new(&mut byte);
-    let mut control = Buffer::<SEND_SPACE>::new();
-    // SAFETY: All zeros is a valid `msghdr`: null pointers, zero lengths, and padding.
-    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    // `IoSliceMut` has the layout of an `iovec` on unix.
-    msg.msg_iov = ptr::from_mut(&mut iov).cast();
-    msg.msg_iovlen = 1;
-    msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = SEND_SPACE as _;
+impl crate::Socket<BorrowedFd<'_>> {
+    /// Reads a byte, for a test. The output is the credentials that came along with it
+    /// (`SCM_CREDS`), if any. The reads of the crate hand out none on these platforms.
+    pub(crate) fn recv_credentials(self) -> Option<libc::cmsgcred> {
+        let mut byte = [0];
+        let mut iov = std::io::IoSliceMut::new(&mut byte);
+        let mut control = Buffer::<SEND_SPACE>::new();
+        // SAFETY: All zeros is a valid `msghdr`: null pointers, zero lengths, and padding.
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        // `IoSliceMut` has the layout of an `iovec` on unix.
+        msg.msg_iov = ptr::from_mut(&mut iov).cast();
+        msg.msg_iovlen = 1;
+        msg.msg_control = control.as_mut_ptr().cast();
+        msg.msg_controllen = SEND_SPACE as _;
 
-    // SAFETY: `msg` points to `iov`, which points to `byte`, and to `control`, each with room for
-    // as many bytes as it says, all of which outlive the call, and the socket stays open for as
-    // long as the call lasts.
-    let len = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut msg, RECV_FLAGS) };
-    assert_eq!(len, 1, "{}", std::io::Error::last_os_error());
-    // Closes the file descriptors that came along.
-    //
-    // SAFETY: `msg` is what the call returned, and nothing owns the file descriptors yet.
-    let _ = unsafe { read(&msg) };
+        // SAFETY: `msg` points to `iov`, which points to `byte`, and to `control`, each with room
+        // for as many bytes as it says, all of which outlive the call, and the socket stays open
+        // for as long as the call lasts.
+        let len = unsafe { libc::recvmsg(self.as_raw_fd(), &mut msg, RECV_FLAGS) };
+        assert_eq!(len, 1, "{}", std::io::Error::last_os_error());
+        // Closes the file descriptors that came along.
+        //
+        // SAFETY: `msg` is what the call returned, and nothing owns the file descriptors yet.
+        let _ = unsafe { read(&msg) };
 
-    // SAFETY: `msg` holds what the kernel wrote.
-    let mut header = unsafe { libc::CMSG_FIRSTHDR(&msg) };
-    while !header.is_null() {
-        // SAFETY: The header lies within what the kernel wrote.
-        if unsafe { (*header).cmsg_type } == libc::SCM_CREDS {
-            // SAFETY: The payload is a `cmsgcred`, which the kernel wrote.
-            return Some(unsafe {
-                libc::CMSG_DATA(header)
-                    .cast::<libc::cmsgcred>()
-                    .read_unaligned()
-            });
+        // SAFETY: `msg` holds what the kernel wrote.
+        let mut header = unsafe { libc::CMSG_FIRSTHDR(&msg) };
+        while !header.is_null() {
+            // SAFETY: The header lies within what the kernel wrote.
+            if unsafe { (*header).cmsg_type } == libc::SCM_CREDS {
+                // SAFETY: The payload is a `cmsgcred`, which the kernel wrote.
+                return Some(unsafe {
+                    libc::CMSG_DATA(header)
+                        .cast::<libc::cmsgcred>()
+                        .read_unaligned()
+                });
+            }
+            // SAFETY: As for `CMSG_FIRSTHDR` above.
+            header = unsafe { libc::CMSG_NXTHDR(&msg, header) };
         }
-        // SAFETY: As for `CMSG_FIRSTHDR` above.
-        header = unsafe { libc::CMSG_NXTHDR(&msg, header) };
-    }
 
-    None
+        None
+    }
 }

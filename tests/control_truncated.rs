@@ -20,6 +20,8 @@ use std::{
     },
 };
 
+use zocket::Socket;
+
 /// The kernel drops the file descriptors that the process may not open: Linux those beyond the
 /// limit, and passes the rest, along with the bytes, and the others all of them, failing the read,
 /// whose bytes the next read takes. Either way, the message queued after it comes as it was sent,
@@ -27,6 +29,7 @@ use std::{
 #[test]
 fn file_descriptors_beyond_the_limit_are_dropped() {
     let (client, server) = UnixStream::pair().unwrap();
+    let server = Socket::new(server);
     let pipes: Vec<OwnedFd> = (0..3).map(|_| pipe()).collect();
     let fds: Vec<_> = pipes.iter().map(AsFd::as_fd).collect();
     zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &fds).unwrap();
@@ -40,7 +43,7 @@ fn file_descriptors_beyond_the_limit_are_dropped() {
         // give it one of the three that came along.
         let _limit = Limit::lower_to(lowest_free_fd() + 1);
 
-        zocket::recvmsg(&server, &mut buffer)
+        server.recv(&mut buffer)
     };
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -65,13 +68,13 @@ fn file_descriptors_beyond_the_limit_are_dropped() {
         #[cfg(target_os = "freebsd")]
         assert_eq!(e.raw_os_error(), Some(libc::EMFILE), "{e}");
 
-        let received = zocket::recvmsg(&server, &mut buffer).unwrap();
+        let received = server.recv(&mut buffer).unwrap();
         assert_eq!(&buffer[..received.len], b"hello");
         assert!(received.fds.is_empty());
         assert!(!received.control_truncated);
     }
 
-    let received = zocket::recvmsg(&server, &mut buffer).unwrap();
+    let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"world");
     assert!(!received.control_truncated);
     let inodes: Vec<_> = received.fds.iter().map(inode).collect();

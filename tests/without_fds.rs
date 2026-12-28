@@ -11,9 +11,12 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use zocket::{Received, Socket};
+
 #[test]
 fn a_read_without_file_descriptors_leaves_none_open() {
     let (client, server) = UnixStream::pair().unwrap();
+    let server = Socket::new(server);
     let (pipe, _) = std::io::pipe().unwrap();
 
     send_and_read(&client, &server, &pipe);
@@ -21,9 +24,7 @@ fn a_read_without_file_descriptors_leaves_none_open() {
     // the sender, but where the socket asks for those.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        zocket::Socket::new(&server)
-            .set_pass_credentials(true)
-            .unwrap();
+        server.set_pass_credentials(true).unwrap();
         let received = send_and_read(&client, &server, &pipe);
         assert!(received.credentials.is_some());
     }
@@ -31,11 +32,11 @@ fn a_read_without_file_descriptors_leaves_none_open() {
 
 /// Sends bytes from `client` to `server` along with file descriptors of `fd`, and reads them
 /// without the file descriptors.
-fn send_and_read(client: &UnixStream, server: &UnixStream, fd: &impl AsFd) -> zocket::Received {
+fn send_and_read(client: &UnixStream, server: &Socket<UnixStream>, fd: &impl AsFd) -> Received {
     zocket::sendmsg(client, &[IoSlice::new(b"hello")], &[fd.as_fd(); 8]).unwrap();
 
     let before = open_fds();
-    let received = zocket::recvmsg_without_fds(server, &mut [0; 16]).unwrap();
+    let received = server.recv_without_fds(&mut [0; 16]).unwrap();
 
     assert_eq!(open_fds(), before);
     assert_eq!(received.len, 5);

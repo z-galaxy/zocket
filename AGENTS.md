@@ -11,9 +11,10 @@ zocket passes file descriptors and credentials over unix sockets. zbus, busd, zl
 did that in a way of their own; zocket is the one implementation that they share. Its API:
 
 * `Socket` wraps a socket, borrowed or owned, and the calls on that socket are its methods.
-* `recvmsg` reads bytes along with the file descriptors that came with them. `recvmsg_without_fds`
-  reads the bytes without the file descriptors, and on Linux and Android `Socket::set_pass_fds` has
-  a socket refuse them. A Varlink service or client that expects none has to do so (zlink).
+* `Socket::recv` reads bytes along with the file descriptors that came with them.
+  `Socket::recv_without_fds` reads the bytes without the file descriptors, and on Linux and Android
+  `Socket::set_pass_fds` has a socket refuse them. A Varlink service or client that expects none
+  has to do so (zlink).
 * `sendmsg` writes bytes along with the file descriptors that go with them, and `sendmsg_to` sends a
   datagram to an address. The sends with credentials pass those of the sender along on Linux and
   FreeBSD.
@@ -89,8 +90,7 @@ src/
 │                          # unix
 ├── not-unix.md            # The crate docs on Windows and WASI's preview 2
 ├── socket.rs              # Socket, which wraps a socket: the calls on a socket are its methods
-├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes;
-│                          # recvmsg_without_fds, a read that takes no FDs
+├── recv.rs                # A read, and Received: what came along with its bytes
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
 ├── control.rs             # The control messages: their buffer, written for a send and read after
@@ -123,15 +123,15 @@ tests/winsock.rs           # [Windows] Winsock is started for the first socket o
 
 A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
 and pidfds too, and a send takes no more FDs than that, so a read never drops FDs for want of room.
-A read without FDs (`recvmsg_without_fds`) has room on Linux and Android for the credentials alone,
-which has the kernel close the FDs rather than give them to the process, but where the socket
+A read without FDs (`Socket::recv_without_fds`) has room on Linux and Android for the credentials
+alone, which has the kernel close the FDs rather than give them to the process, but where the socket
 doesn't ask for credentials: the kernel then puts a few FDs in their room. Elsewhere it has the room
 of any read, as not every kernel closes the FDs that a read has no room for. It closes whatever FDs
 it takes, and sets `Received::control_truncated` where it does. The kernel sets the flag too where
-it drops other control data for want of room, so the flag doesn't tell alone that the peer sent
-FDs. On Linux, it writes a timestamp (`SO_TIMESTAMP` and the like, which datagram and seqpacket
-sockets get) before the credentials, so that the timestamp takes their room and the credentials are
-dropped, and a pidfd after them, so that the pidfd is dropped.
+it drops other control data for want of room, so the flag doesn't tell alone that the peer sent FDs.
+On Linux, it writes a timestamp (`SO_TIMESTAMP` and the like, which datagram and seqpacket sockets
+get) before the credentials, so that the timestamp takes their room and the credentials are dropped,
+and a pidfd after them, so that the pidfd is dropped.
 Each FD that a read hands out is close-on-exec: `MSG_CMSG_CLOEXEC` makes it so where the platform
 has it, and `fcntl` otherwise, right after the read. Where the kernel drops some of the FDs, as
 Linux does those beyond the limit of open FDs of the process, a read hands out those before the
@@ -148,9 +148,9 @@ DragonFly's kernel takes only the first control message of a send, and drops the
 error. So a send of both FDs and credentials fails there, before it sends anything.
 
 On Linux, a read on a unix stream socket whose peer closed with bytes of ours unread fails with
-`ECONNRESET` once it has read what the peer sent. `recvmsg` takes this for the end of the input. The
-reset of a TCP connection can lose bytes that the peer sent, so there `recvmsg` fails with the
-error.
+`ECONNRESET` once it has read what the peer sent. `Socket::recv` takes this for the end of the
+input. The reset of a TCP connection can lose bytes that the peer sent, so there `Socket::recv`
+fails with the error.
 
 `connect_nonblocking` makes its socket as std makes its own, close-on-exec and with `SO_NOSIGPIPE`
 set where std sets it, and hands out a connection that the platform leaves under way (`EINPROGRESS`)

@@ -14,6 +14,8 @@ use std::{
     },
 };
 
+use zocket::Socket;
+
 #[test]
 fn the_pidfd_of_the_sender_is_closed() {
     let (client, server) = UnixStream::pair().unwrap();
@@ -40,7 +42,7 @@ fn the_pidfd_of_the_sender_is_closed() {
     zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()]).unwrap();
 
     let before = open_fds();
-    let received = zocket::recvmsg(&server, &mut [0; 16]).unwrap();
+    let received = Socket::new(&server).recv(&mut [0; 16]).unwrap();
 
     assert_eq!(received.len, 5);
     assert!(!received.control_truncated);

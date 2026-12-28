@@ -20,9 +20,9 @@ the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stab
 makes these calls on std's types. They are safe functions, or methods of a [`Socket`] that wraps the
 socket:
 
-* [`recvmsg`] reads bytes from a socket, with the file descriptors that came along, and tells
-  whether the kernel dropped any of them. [`recvmsg_without_fds`] reads the bytes and discards the
-  file descriptors that come along, for a socket that takes none.
+* [`Socket::recv`] reads bytes from a socket, with the file descriptors that came along, and tells
+  whether the kernel dropped any of them. [`Socket::recv_without_fds`] reads the bytes and discards
+  the file descriptors that come along, for a socket that expects none.
 * [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
   to the socket at an address, such as that of a service manager.
 * [`Socket::peer_credentials`] tells who is at the other end of a socket: the user, the group and
@@ -53,6 +53,8 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use zocket::Socket;
+
 let (client, server) = UnixStream::pair()?;
 let (pipe, _) = std::io::pipe()?;
 
@@ -60,15 +62,16 @@ let sent = zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()])?
 assert_eq!(sent, 5);
 
 let mut buffer = [0; 16];
-let received = zocket::recvmsg(&server, &mut buffer)?;
+let received = Socket::new(&server).recv(&mut buffer)?;
 assert_eq!(&buffer[..received.len], b"hello");
 assert_eq!(received.fds.len(), 1);
 # Ok::<(), std::io::Error>(())
 ```
 
 [`Socket`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html
-[`recvmsg`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg.html
-[`recvmsg_without_fds`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg_without_fds.html
+[`Socket::recv`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv
+[`Socket::recv_without_fds`]:
+    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv_without_fds
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
 [`Socket::peer_credentials`]:

@@ -12,7 +12,7 @@ use std::{
 use super::pipe;
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
 use crate::control;
-use crate::{Socket, recvmsg, sendmsg};
+use crate::{Socket, sendmsg};
 
 /// A send waits until the peer has read. On a non-blocking socket, it fails with `WouldBlock`.
 #[test]
@@ -32,7 +32,7 @@ fn a_send_waits_for_the_peer_to_read() {
         server.read_exact(&mut vec![0; len]).unwrap();
         assert_eq!(sent.join().unwrap().unwrap(), 1);
     });
-    let received = recvmsg(&server, &mut [0]).unwrap();
+    let received = Socket::new(&server).recv(&mut [0]).unwrap();
     assert_eq!(received.fds.len(), 1);
 }
 
@@ -164,12 +164,13 @@ fn a_failed_send_leaves_no_fds_behind() {
         (&server).read_exact(&mut vec![0; control_len]).unwrap();
         sent.join().unwrap().unwrap_err();
     });
-    let received = recvmsg(&server, &mut vec![0; len]).unwrap();
+    let socket = Socket::new(&server);
+    let received = socket.recv(&mut vec![0; len]).unwrap();
     assert_eq!(received.len, len - control_len);
     assert!(received.fds.is_empty());
     // File descriptors without any bytes would only come with the next read.
     server.set_nonblocking(true).unwrap();
-    let error = recvmsg(&server, &mut [0]).unwrap_err();
+    let error = socket.recv(&mut [0]).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
 }
 
