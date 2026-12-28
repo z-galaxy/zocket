@@ -17,7 +17,7 @@ did that in a way of their own; zocket is the one implementation that they share
 * `sendmsg` writes bytes along with the file descriptors that go with them, and `sendmsg_to` sends a
   datagram to an address. The sends with credentials pass those of the sender along on Linux and
   FreeBSD.
-* `peer_credentials` tells who is at the other end of a socket.
+* `Socket::peer_credentials` tells who is at the other end of a socket.
 * `Socket::socket_type` tells the type of a socket, and on Linux and Android `Socket::domain` tells
   its domain and `Socket::is_listening` whether it is listening. busd checks these of the socket
   that systemd passes it.
@@ -96,7 +96,7 @@ src/
 ├── control.rs             # The control messages: their buffer, written for a send and read after
 │                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
 ├── credentials.rs         # [Linux, Android] Credentials, which go along with a message
-├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
+├── peer.rs                # PeerCredentials, which each platform tells its own way
 ├── options.rs             # SocketType and, on Linux and Android, Domain: what the options of a
 │                          # socket tell; Socket::option and Socket::set_option, which read and
 │                          # set one
@@ -112,8 +112,7 @@ src/
 ├── tests/unix/mod.rs      # [unix] Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
 ├── tests/unix/options.rs  # Those of the options of a socket
-├── tests/unix/peer.rs     # Those of peer_credentials, on the platforms that tell the credentials
-│                          # of a peer
+├── tests/unix/peer.rs     # Those of the credentials of a peer, on the platforms that tell them
 └── tests/unix/room.rs     # Those of sends of FDs that wait for room in the socket
 tests/control_truncated.rs # [Linux, Android, Apple, FreeBSD] A read of FDs beyond the limit of
                            # open FDs of the process

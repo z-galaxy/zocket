@@ -25,8 +25,8 @@ socket:
   file descriptors that come along, for a socket that takes none.
 * [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
   to the socket at an address, such as that of a service manager.
-* [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
-  process.
+* [`Socket::peer_credentials`] tells who is at the other end of a socket: the user, the group and
+  the process.
 * [`Socket::socket_type`] tells the type of a socket. On Linux and Android, [`Socket::domain`] tells
   its domain, and [`Socket::is_listening`] whether it is listening. These check a socket that
   another process passes, such as a service manager.
@@ -71,7 +71,8 @@ assert_eq!(received.fds.len(), 1);
 [`recvmsg_without_fds`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg_without_fds.html
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
-[`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html
+[`Socket::peer_credentials`]:
+    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.peer_credentials
 [`Socket::socket_type`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.socket_type
 [`Socket::domain`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.domain
 [`Socket::is_listening`]:

@@ -5,11 +5,11 @@ use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
 };
 
-use crate::SocketType;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::{Domain, options::SO_PASSRIGHTS};
+use crate::{PeerCredentials, SocketType};
 
-/// A socket, whose options this reads and sets.
+/// A socket, with calls that std has no stable API for.
 ///
 /// This wraps a socket that std or an async runtime made. `S` is that socket, a reference to it, or
 /// its file descriptor. Creating a `Socket` makes no system call. So a program that keeps its
@@ -43,6 +43,60 @@ where
     /// else fail.
     pub const fn new(socket: S) -> Self {
         Self(socket)
+    }
+
+    /// The credentials of the peer of this unix socket: those that the process at the other end had
+    /// as it connected, or as it made the pair of sockets.
+    ///
+    /// | Platform | User and group | Process ID | Others |
+    /// |---|---|---|---|
+    /// | Linux | `SO_PEERCRED` | `SO_PEERCRED` | `SO_PEERPIDFD`, `SO_PEERGROUPS` |
+    /// | Android | `SO_PEERCRED` | `SO_PEERCRED` | |
+    /// | Apple's platforms | `getpeereid(3)` | `LOCAL_PEERPID`, until the peer closes its end | |
+    /// | FreeBSD | `getpeereid(3)` | `LOCAL_PEERCRED`, from FreeBSD 13 on | |
+    /// | DragonFly | `getpeereid(3)` | | |
+    /// | NetBSD | `getpeereid(3)` | `LOCAL_PEEREID` | |
+    /// | OpenBSD | `getpeereid(3)` | `SO_PEERCRED` | |
+    ///
+    /// # Errors
+    ///
+    /// The error of the calls. They fail if the file descriptor is not a socket, or if the socket
+    /// holds no credentials of a peer. A socket that isn't connected holds none. Neither does a
+    /// socket of datagrams that `connect(2)` connected. The error is then `ENOTCONN`
+    /// ([`io::ErrorKind::NotConnected`]) or `EINVAL`, depending on the platform and on the type of
+    /// the socket. On a platform that the table above doesn't list, this fails with an
+    /// [`io::ErrorKind::Unsupported`] error.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::os::unix::net::UnixStream;
+    ///
+    /// use zocket::Socket;
+    ///
+    /// let (stream, _peer) = UnixStream::pair()?;
+    ///
+    /// # // The platforms that the table above lists: the others fail the call.
+    /// # #[cfg(any(
+    /// #     target_os = "linux",
+    /// #     target_os = "android",
+    /// #     target_vendor = "apple",
+    /// #     target_os = "freebsd",
+    /// #     target_os = "dragonfly",
+    /// #     target_os = "netbsd",
+    /// #     target_os = "openbsd",
+    /// # ))]
+    /// # {
+    /// let credentials = Socket::new(&stream).peer_credentials()?;
+    /// // The peer is this process, which made the pair.
+    /// if let Some(pid) = credentials.pid {
+    ///     assert_eq!(pid.as_raw(), std::process::id());
+    /// }
+    /// # }
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn peer_credentials(&self) -> io::Result<PeerCredentials> {
+        PeerCredentials::of(self.borrowed())
     }
 
     /// Sets whether this unix socket receives the credentials of the sender along with each message
@@ -177,6 +231,12 @@ where
     /// Unwraps the socket.
     pub fn into_inner(self) -> S {
         self.0
+    }
+
+    /// The same socket, by its file descriptor alone. The longer private methods are those of this
+    /// type, so that their code is compiled once, whatever `S` is.
+    pub(crate) fn borrowed(&self) -> Socket<BorrowedFd<'_>> {
+        Socket(self.as_fd())
     }
 }
 

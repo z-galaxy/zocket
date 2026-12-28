@@ -35,7 +35,7 @@ pub use options::SocketType;
 #[cfg(unix)]
 mod peer;
 #[cfg(unix)]
-pub use peer::{PeerCredentials, peer_credentials};
+pub use peer::PeerCredentials;
 #[cfg(unix)]
 mod recv;
 #[cfg(unix)]
