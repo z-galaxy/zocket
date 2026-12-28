@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.3 - 2026-12-28
+
+### 📦 Dependencies
+- Update windows-sys to 0.101.0.
+
+### 📝 Documentation
+- Show the z-galaxy logo in the API docs.
+
+### 🐛 Fixed
+- Wait for room to send file descriptors on Apple platforms and NetBSD. A `sendmsg` to a stream
+  socket with too little room for them failed there with `EMSGSIZE`. On a blocking socket, it now
+  waits. On a non-blocking one, it now fails with `WouldBlock`. The docs of `sendmsg` say when it
+  still fails with `EMSGSIZE`, and when a socket on Apple platforms never turns writable.
+
 ## 0.2.2 - 2026-12-26
 
 ### ✨ Added
