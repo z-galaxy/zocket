@@ -26,7 +26,7 @@ exclude = [
 
 [package.metadata.docs.rs]
 # The API differs between platforms: credentials go along with messages on Linux and on FreeBSD,
-# each in its own way, and on Windows the crate has `connect_tcp_nonblocking` alone.
+# each in its own way, and on Windows the crate has `Connection::tcp` alone.
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-apple-darwin",

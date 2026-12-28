@@ -9,31 +9,32 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::pipe;
+use super::{pipe, send};
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
 use crate::control;
-use crate::{options::setsockopt, recvmsg, sendmsg};
+use crate::{Message, Socket};
 
 /// A send waits until the peer has read. On a non-blocking socket, it fails with `WouldBlock`.
 #[test]
 fn a_send_waits_for_the_peer_to_read() {
     let (client, mut server, len) = full();
     let fd = pipe();
-    let send = || sendmsg(&client, &[IoSlice::new(b"y")], &[fd.as_fd()]);
+    let send_fd = || send(&client, b"y", &[fd.as_fd()]);
 
-    assert_eq!(send().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(send_fd().unwrap_err().kind(), io::ErrorKind::WouldBlock);
 
     client.set_nonblocking(false).unwrap();
     thread::scope(|scope| {
-        let sent = scope.spawn(send);
+        let sent = scope.spawn(send_fd);
         // The send has the time to find the socket full.
         thread::sleep(Duration::from_millis(50));
         assert!(!sent.is_finished());
         server.read_exact(&mut vec![0; len]).unwrap();
         assert_eq!(sent.join().unwrap().unwrap(), 1);
     });
-    let received = recvmsg(&server, &mut [0]).unwrap();
-    assert_eq!(received.fds.len(), 1);
+    let mut buffer = [0; 1];
+    let received = Socket::new(&server).recv(&mut buffer).unwrap();
+    assert_eq!(received.fds().len(), 1);
 }
 
 /// A send goes on once the peer has read, however small the receive buffer of the peer is.
@@ -49,7 +50,7 @@ fn a_send_waits_for_a_peer_with_a_small_receive_buffer() {
         .unwrap();
 
     thread::scope(|scope| {
-        let sent = scope.spawn(|| sendmsg(&client, &[IoSlice::new(b"y")], &[pipe().as_fd()]));
+        let sent = scope.spawn(|| send(&client, b"y", &[pipe().as_fd()]));
         thread::sleep(Duration::from_millis(50));
         (&server).read_exact(&mut vec![0; len]).unwrap();
         assert_eq!(sent.join().unwrap().unwrap(), 1);
@@ -65,7 +66,7 @@ fn a_send_waits_until_the_write_timeout() {
     client.set_write_timeout(Some(timeout)).unwrap();
 
     let start = Instant::now();
-    let e = sendmsg(&client, &[IoSlice::new(b"y")], &[pipe().as_fd()]).unwrap_err();
+    let e = send(&client, b"y", &[pipe().as_fd()]).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
     // Some kernels end the wait a little early, as their timers are coarse.
     assert!(start.elapsed() > timeout / 2);
@@ -88,7 +89,7 @@ fn a_send_waits_until_other_writers_leave_it_room() {
             }
         });
         let sent: io::Result<Vec<_>> = (0..200)
-            .map(|_| sendmsg(&client, &[IoSlice::new(b"y")], &[fd.as_fd()]))
+            .map(|_| send(&client, b"y", &[fd.as_fd()]))
             .collect();
         done.store(true, Relaxed);
         writer.join().unwrap();
@@ -105,7 +106,9 @@ fn a_send_of_too_many_buffers_doesnt_wait_for_room() {
     let (client, _server, _) = full();
 
     let buffers = [IoSlice::new(b"y"); 2048];
-    let e = sendmsg(&client, &buffers, &[pipe().as_fd()]).unwrap_err();
+    let e = Socket::new(&client)
+        .send(&Message::vectored(&buffers).with_fds(&[pipe().as_fd()]))
+        .unwrap_err();
     assert_eq!(e.raw_os_error(), Some(libc::EMSGSIZE));
 }
 
@@ -119,18 +122,14 @@ fn a_send_of_too_many_fds_for_the_low_water_mark_doesnt_wait_for_room() {
     fill(&client);
     let fd = pipe();
     let fds = [fd.as_fd(); 125];
-    let send = |num_fds| {
-        let buffers = [IoSlice::new(b"y")];
-
-        sendmsg(&client, &buffers, &fds[..num_fds]).unwrap_err()
-    };
+    let send_fds = |num_fds| send(&client, b"y", &fds[..num_fds]).unwrap_err();
 
     // The control data is a header and four bytes for each file descriptor.
     let num_fds = (512 - control::space(0)) / 4;
     assert_eq!(control::space(num_fds * 4), 512);
-    assert_eq!(send(num_fds).raw_os_error(), Some(libc::EMSGSIZE));
+    assert_eq!(send_fds(num_fds).raw_os_error(), Some(libc::EMSGSIZE));
     // Some platforms round the size of the control data up to a multiple of eight.
-    assert_eq!(send(num_fds - 2).kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(send_fds(num_fds - 2).kind(), io::ErrorKind::WouldBlock);
 }
 
 /// If a program sets the lowest low-water mark, a send with a single file descriptor doesn't wait
@@ -142,7 +141,7 @@ fn a_send_doesnt_wait_for_room_with_the_lowest_low_water_mark() {
     set_option(&client, libc::SO_SNDLOWAT, 1);
     fill(&client);
 
-    let e = sendmsg(&client, &[IoSlice::new(b"y")], &[pipe().as_fd()]).unwrap_err();
+    let e = send(&client, b"y", &[pipe().as_fd()]).unwrap_err();
     assert_eq!(e.raw_os_error(), Some(libc::EMSGSIZE));
 }
 
@@ -159,17 +158,19 @@ fn a_failed_send_leaves_no_fds_behind() {
 
     let control_len = control::space(4);
     thread::scope(|scope| {
-        let sent = scope.spawn(|| sendmsg(&client, &[IoSlice::new(b"y")], &[pipe().as_fd()]));
+        let sent = scope.spawn(|| send(&client, b"y", &[pipe().as_fd()]));
         thread::sleep(Duration::from_millis(20));
         (&server).read_exact(&mut vec![0; control_len]).unwrap();
         sent.join().unwrap().unwrap_err();
     });
-    let received = recvmsg(&server, &mut vec![0; len]).unwrap();
-    assert_eq!(received.len, len - control_len);
-    assert!(received.fds.is_empty());
+    let socket = Socket::new(&server);
+    let mut buffer = vec![0; len];
+    let received = socket.recv(&mut buffer).unwrap();
+    assert_eq!(received.bytes().len(), len - control_len);
+    assert!(received.fds().is_empty());
     // File descriptors without any bytes would only come with the next read.
     server.set_nonblocking(true).unwrap();
-    let error = recvmsg(&server, &mut [0]).unwrap_err();
+    let error = socket.recv(&mut [0]).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
 }
 
@@ -189,7 +190,7 @@ fn fill(socket: &UnixStream) -> usize {
 
     // Single bytes leave no room at all.
     (0..)
-        .take_while(|_| match sendmsg(socket, &[IoSlice::new(b"x")], &[]) {
+        .take_while(|_| match send(socket, b"x", &[]) {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => false,
             sent => sent.unwrap() == 1,
         })
@@ -199,5 +200,5 @@ fn fill(socket: &UnixStream) -> usize {
 /// Sets the option `name` of `socket`, which has to be a `c_int`, to `value`.
 fn set_option(socket: &UnixStream, name: libc::c_int, value: libc::c_int) {
     // SAFETY: The option is a `c_int`.
-    unsafe { setsockopt(socket.as_fd(), libc::SOL_SOCKET, name, &value) }.unwrap();
+    unsafe { Socket::new(socket).set_option(libc::SOL_SOCKET, name, &value) }.unwrap();
 }
