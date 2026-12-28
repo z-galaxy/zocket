@@ -2,7 +2,7 @@
 // The README's examples pass file descriptors over the sockets of `std::os::unix::net`, which only
 // unix platforms have.
 #![cfg_attr(not(unix), doc = include_str!("not-unix.md"))]
-#![doc(html_root_url = "https://docs.rs/zocket/0.2.2")]
+#![doc(html_root_url = "https://docs.rs/zocket/0.2.3")]
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/z-galaxy/.github/8d9eb5d5bd67d316138c9ffb00bc905054d09de1/data/logo.svg"
 )]
