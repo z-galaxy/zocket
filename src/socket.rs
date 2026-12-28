@@ -2,18 +2,24 @@
 
 use std::{
     io,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, RawFd},
+        unix::net::SocketAddr,
+    },
 };
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::{Domain, options::SO_PASSRIGHTS};
-use crate::{PeerCredentials, Received, SocketType, control};
+use crate::{Message, PeerCredentials, Received, SocketType, control};
 
 /// A socket, with calls that std has no stable API for.
 ///
 /// This wraps a socket that std or an async runtime made. `S` is that socket, a reference to it, or
 /// its file descriptor. Creating a `Socket` makes no system call. So a program that keeps its
 /// socket elsewhere can wrap a reference to it for each call.
+///
+/// Only a unix socket passes file descriptors and credentials. Bytes alone go over a socket of any
+/// domain, such as a TCP one.
 ///
 /// # Example
 ///
@@ -64,10 +70,10 @@ where
     /// them so. There, they are made close-on-exec right after the read, and a program that another
     /// thread executes in between may inherit them.
     ///
-    /// A read has room for [`MAX_FDS`](crate::MAX_FDS) file descriptors. It hands out no other
-    /// control data than these and, on Linux and Android, the credentials of the sender. The kernel
-    /// may pass along other file descriptors, such as that of the sender's process for a socket
-    /// that asks for it (`SO_PASSPIDFD`). The read closes these.
+    /// A read has room for [`Message::MAX_FDS`] file descriptors. It hands out no other control
+    /// data than these and, on Linux and Android, the credentials of the sender. The kernel may
+    /// pass along other file descriptors, such as that of the sender's process for a socket that
+    /// asks for it (`SO_PASSPIDFD`). The read closes these.
     ///
     /// # Errors
     ///
@@ -78,12 +84,12 @@ where
     /// # Example
     ///
     /// ```
-    /// use std::{io::IoSlice, os::unix::net::UnixDatagram};
+    /// use std::os::unix::net::UnixDatagram;
     ///
-    /// use zocket::Socket;
+    /// use zocket::{Message, Socket};
     ///
     /// let (client, server) = UnixDatagram::pair()?;
-    /// zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[])?;
+    /// Socket::new(&client).send(&Message::new(b"hello"))?;
     ///
     /// let mut buffer = [0; 4];
     /// let received = Socket::new(&server).recv(&mut buffer)?;
@@ -124,16 +130,13 @@ where
     /// # Example
     ///
     /// ```
-    /// use std::{
-    ///     io::IoSlice,
-    ///     os::{fd::AsFd, unix::net::UnixStream},
-    /// };
+    /// use std::os::{fd::AsFd, unix::net::UnixStream};
     ///
-    /// use zocket::Socket;
+    /// use zocket::{Message, Socket};
     ///
     /// let (client, server) = UnixStream::pair()?;
     /// let (pipe, _) = std::io::pipe()?;
-    /// zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()])?;
+    /// Socket::new(&client).send(&Message::new(b"hello").with_fds(&[pipe.as_fd()]))?;
     ///
     /// let mut buffer = [0; 16];
     /// let received = Socket::new(&server).recv_without_fds(&mut buffer)?;
@@ -150,6 +153,115 @@ where
         received.fds.clear();
 
         Ok(received)
+    }
+
+    /// Sends `message`. The output is the number of bytes sent.
+    ///
+    /// This is one write of the socket. It waits only as long as the socket does. On a non-blocking
+    /// socket, it fails with [`io::ErrorKind::WouldBlock`] if the socket has no room for any of the
+    /// bytes. It is then for the caller to wait until the socket is writable, and to call it again.
+    /// It fails with [`io::ErrorKind::Interrupted`] if a signal interrupts it, having sent nothing.
+    ///
+    /// A stream socket may take only some of the bytes. The file descriptors went along with those,
+    /// so the caller sends the rest of the bytes without them. As long as the socket has too little
+    /// room for all of the file descriptors, it takes nothing, like a socket without any room.
+    ///
+    /// On Apple's platforms, a unix stream socket without room never turns writable if the receive
+    /// buffer of its peer is smaller than its own low-water mark (`SO_SNDLOWAT`). In that case,
+    /// call this again after a while, rather than wait for that.
+    ///
+    /// The kernels of Apple's platforms and NetBSD fail a send with `EMSGSIZE` if the socket has
+    /// too little room left for the control data. This waits for room then, or fails with
+    /// [`io::ErrorKind::WouldBlock`]. But if the control data is at least as large as the low-water
+    /// mark, this returns the error without another try. So don't lower the mark of a socket that
+    /// you send file descriptors over.
+    ///
+    /// File descriptors and credentials go along only with bytes. A send of them with no bytes
+    /// fails on a socket of any type. On Linux, a stream socket would drop them. On FreeBSD, it
+    /// would pass them along with no bytes. A read would take that for the end of the input. A
+    /// message of no bytes, with nothing along with them, sends nothing over a stream socket. Over
+    /// a socket of datagrams, it sends a datagram of no bytes.
+    ///
+    /// A write to a peer that closed its end fails, rather than raise `SIGPIPE`, because it goes
+    /// with `MSG_NOSIGNAL`. Apple's platforms have that flag from macOS 11 and iOS 14 on. Some
+    /// other platforms, such as Redox, have none. There, the write raises `SIGPIPE`, unless the
+    /// socket has `SO_NOSIGPIPE` set or the process ignores the signal. A Rust program ignores it
+    /// by default.
+    ///
+    /// # Errors
+    ///
+    /// The error of the write, or one of these kinds:
+    ///
+    /// * [`io::ErrorKind::InvalidInput`] if the message has more file descriptors than
+    ///   [`Message::MAX_FDS`], credentials without a process ID, or no bytes for what goes along
+    ///   with them. On DragonFly, also if it has both file descriptors and credentials.
+    /// * [`io::ErrorKind::WriteZero`] if the message has bytes, and the socket took none of them.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::{
+    ///     io::IoSlice,
+    ///     os::{fd::AsFd, unix::net::UnixStream},
+    /// };
+    ///
+    /// use zocket::{Message, Socket};
+    ///
+    /// let (client, server) = UnixStream::pair()?;
+    /// let (pipe, _) = std::io::pipe()?;
+    ///
+    /// let buffers = [IoSlice::new(b"he"), IoSlice::new(b"llo")];
+    /// let fds = [pipe.as_fd()];
+    /// let message = Message::vectored(&buffers).with_fds(&fds);
+    /// assert_eq!(Socket::new(&client).send(&message)?, 5);
+    ///
+    /// let mut buffer = [0; 16];
+    /// let received = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&buffer[..received.len], b"hello");
+    /// assert_eq!(received.fds.len(), 1);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn send(&self, message: &Message<'_>) -> io::Result<usize> {
+        self.borrowed().send_message(message, None)
+    }
+
+    /// Sends `message` to the unix socket at `address`. The output is the number of bytes sent.
+    ///
+    /// This sends as [`send`](Self::send) does, but over a socket that isn't connected. It is how a
+    /// service sends a datagram to its service manager, such as a notification to systemd
+    /// (`sd_notify(3)`).
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send)'s, or an [`io::ErrorKind::InvalidInput`] error if `address` is
+    /// unnamed, or its path is too long to end with a nul byte. An unnamed address names no socket
+    /// to send to.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::os::unix::net::UnixDatagram;
+    ///
+    /// use zocket::{Message, Socket};
+    ///
+    /// let dir = std::env::temp_dir().join(format!("zocket-doc-{}", std::process::id()));
+    /// std::fs::create_dir_all(&dir)?;
+    /// let path = dir.join("socket");
+    /// # let _ = std::fs::remove_file(&path);
+    /// let server = UnixDatagram::bind(&path)?;
+    /// let client = UnixDatagram::unbound()?;
+    ///
+    /// let address = server.local_addr()?;
+    /// Socket::new(&client).send_to(&Message::new(b"READY=1"), &address)?;
+    ///
+    /// let mut buffer = [0; 16];
+    /// let received = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&buffer[..received.len], b"READY=1");
+    /// # std::fs::remove_dir_all(&dir)?;
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn send_to(&self, message: &Message<'_>, address: &SocketAddr) -> io::Result<usize> {
+        self.borrowed().send_message(message, Some(address))
     }
 
     /// The credentials of the peer of this unix socket: those that the process at the other end had

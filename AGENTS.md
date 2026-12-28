@@ -15,9 +15,10 @@ did that in a way of their own; zocket is the one implementation that they share
   `Socket::recv_without_fds` reads the bytes without the file descriptors, and on Linux and Android
   `Socket::set_pass_fds` has a socket refuse them. A Varlink service or client that expects none
   has to do so (zlink).
-* `sendmsg` writes bytes along with the file descriptors that go with them, and `sendmsg_to` sends a
-  datagram to an address. The sends with credentials pass those of the sender along on Linux and
-  FreeBSD.
+* `Socket::send` sends a `Message`: bytes, and the file descriptors and credentials that go along
+  with them. On Linux, a message can claim any credentials, and the kernel checks whether the sender
+  may. On FreeBSD, it can hold those of the sender alone. `Socket::send_to` sends a datagram to an
+  address.
 * `Socket::peer_credentials` tells who is at the other end of a socket.
 * `Socket::socket_type` tells the type of a socket, and on Linux and Android `Socket::domain` tells
   its domain and `Socket::is_listening` whether it is listening. busd checks these of the socket
@@ -86,12 +87,12 @@ cargo doc --target x86_64-pc-windows-msvc
 
 ```
 src/
-├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
-│                          # unix
+├── lib.rs                 # Re-exports the API below; the README is the crate docs on unix
 ├── not-unix.md            # The crate docs on Windows and WASI's preview 2
 ├── socket.rs              # Socket, which wraps a socket: the calls on a socket are its methods
 ├── recv.rs                # A read, and Received: what came along with its bytes
-├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
+├── message.rs             # Message: the bytes of a write, and what goes along with them
+├── send.rs                # A write of a Message
 ├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
 ├── control.rs             # Outgoing and Incoming, the control messages of a send and of a read:
 │                          # their buffer, and the flags of the calls (the unsafe code of CMSG_*)
@@ -105,12 +106,13 @@ src/
 ├── connect/mod.rs         # connect_nonblocking, connect_tcp_nonblocking and Connection: a
 │                          # connection that waits for no listener, or over TCP for no round trip
 ├── connect/windows.rs     # [Windows] connect_tcp_nonblocking through Winsock, which std starts
-├── address.rs             # The sockaddr_un of std's SocketAddr, for sendmsg_to and
+├── address.rs             # The sockaddr_un of std's SocketAddr, for Socket::send_to and
 │                          # connect_nonblocking
 ├── tests/mod.rs           # The unit tests, on sockets of the test process
 ├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
 ├── tests/unix/mod.rs      # [unix] Those of unix sockets: their reads and writes
 ├── tests/unix/connect.rs  # Those of connect_nonblocking
+├── tests/unix/message.rs  # Those of what a Message holds
 ├── tests/unix/options.rs  # Those of the options of a socket
 ├── tests/unix/peer.rs     # Those of the credentials of a peer, on the platforms that tell them
 └── tests/unix/room.rs     # Those of sends of FDs that wait for room in the socket
@@ -121,8 +123,10 @@ tests/without_fds.rs       # [unix] A read without FDs leaves none of those that
 tests/winsock.rs           # [Windows] Winsock is started for the first socket of the process
 ```
 
-A read has room for the control messages of `MAX_FDS` FDs, and, on Linux, for those of credentials
-and pidfds too, and a send takes no more FDs than that, so a read never drops FDs for want of room.
+A read has room for the control messages of `Message::MAX_FDS` FDs, and, on Linux, for those of
+credentials and pidfds too. A message takes no more FDs than that, so a read never drops FDs for
+want of room.
+
 A read without FDs (`Socket::recv_without_fds`) has room on Linux and Android for the credentials
 alone, which has the kernel close the FDs rather than give them to the process, but where the socket
 doesn't ask for credentials: the kernel then puts a few FDs in their room. Elsewhere it has the room
@@ -137,12 +141,15 @@ has it, and `fcntl` otherwise, right after the read. Where the kernel drops some
 Linux does those beyond the limit of open FDs of the process, a read hands out those before the
 first that it dropped, closes the rest and sets `Received::control_truncated`: the FDs that it
 hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
-read instead, and the next read takes its bytes, without the FDs. A send passes `MSG_NOSIGNAL`
-where the platform has it, so that a send to a peer that is gone fails with `EPIPE` rather than
-raise `SIGPIPE`. A `sendmsg` of bytes alone, from one buffer at most, is a `send(2)`, which costs
-the kernel less than a `sendmsg(2)`: it copies in no message header and no array of buffers. A send
-of no FDs is a write of a socket of any domain, which zbus makes on its TCP sockets for that flag,
-so nothing in a send may take the socket for a unix one.
+read instead, and the next read takes its bytes, without the FDs.
+
+A send passes `MSG_NOSIGNAL` where the platform has it, so that a send to a peer that is gone fails
+with `EPIPE` rather than raise `SIGPIPE`. `Socket::send` sends a message of bytes alone, in one
+buffer at most, with `send(2)`. That costs the kernel less than `sendmsg(2)`: it copies in no
+message header and no array of buffers. `Socket::send_to` always uses `sendmsg(2)`, whose message
+header holds the address. A message of bytes alone goes over a socket of any domain. zbus sends such
+messages over its TCP sockets for that flag. So nothing in a send may take the socket for a unix
+one.
 
 DragonFly's kernel takes only the first control message of a send, and drops the rest without an
 error. So a send of both FDs and credentials fails there, before it sends anything.

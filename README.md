@@ -23,8 +23,9 @@ socket:
 * [`Socket::recv`] reads bytes from a socket, with the file descriptors that came along, and tells
   whether the kernel dropped any of them. [`Socket::recv_without_fds`] reads the bytes and discards
   the file descriptors that come along, for a socket that expects none.
-* [`sendmsg`] writes bytes to a socket, with file descriptors along with them, and [`sendmsg_to`]
-  to the socket at an address, such as that of a service manager.
+* [`Socket::send`] sends a [`Message`]: bytes, and the file descriptors and credentials that go
+  along with them. [`Socket::send_to`] sends one to the socket at an address, such as that of a
+  service manager.
 * [`Socket::peer_credentials`] tells who is at the other end of a socket: the user, the group and
   the process.
 * [`Socket::socket_type`] tells the type of a socket. On Linux and Android, [`Socket::domain`] tells
@@ -48,17 +49,15 @@ alone: elsewhere, it builds nothing.
 ## Example
 
 ```rust
-use std::{
-    io::IoSlice,
-    os::{fd::AsFd, unix::net::UnixStream},
-};
+use std::os::{fd::AsFd, unix::net::UnixStream};
 
-use zocket::Socket;
+use zocket::{Message, Socket};
 
 let (client, server) = UnixStream::pair()?;
 let (pipe, _) = std::io::pipe()?;
 
-let sent = zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()])?;
+let fds = [pipe.as_fd()];
+let sent = Socket::new(&client).send(&Message::new(b"hello").with_fds(&fds))?;
 assert_eq!(sent, 5);
 
 let mut buffer = [0; 16];
@@ -72,8 +71,9 @@ assert_eq!(received.fds.len(), 1);
 [`Socket::recv`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv
 [`Socket::recv_without_fds`]:
     https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv_without_fds
-[`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
-[`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
+[`Socket::send`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.send
+[`Message`]: https://docs.rs/zocket/latest/zocket/struct.Message.html
+[`Socket::send_to`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.send_to
 [`Socket::peer_credentials`]:
     https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.peer_credentials
 [`Socket::socket_type`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.socket_type

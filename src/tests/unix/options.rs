@@ -106,25 +106,21 @@ fn a_socket_listens_once_it_is_told_to() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
-    use std::io::IoSlice;
-
-    use crate::sendmsg;
-
     let (client, server) = super::stream_pair();
     if !refuse_file_descriptors(&server) {
         return;
     }
     let fd = super::pipe();
 
-    let error = sendmsg(&client, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap_err();
+    let error = super::send(&client, b"x", &[fd.as_fd()]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    sendmsg(&client, &[IoSlice::new(b"y")], &[]).unwrap();
+    super::send(&client, b"y", &[]).unwrap();
     let mut buffer = [0; 2];
     let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"y");
 
     server.set_pass_fds(true).unwrap();
-    sendmsg(&client, &[IoSlice::new(b"z")], &[fd.as_fd()]).unwrap();
+    super::send(&client, b"z", &[fd.as_fd()]).unwrap();
     let received = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..received.len], b"z");
     assert_eq!(received.fds.len(), 1);
@@ -138,9 +134,7 @@ fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_connection_takes_file_descriptors_as_its_listener_did() {
-    use std::{io::IoSlice, os::unix::net::UnixListener};
-
-    use crate::sendmsg;
+    use std::os::unix::net::UnixListener;
 
     let dir = super::TempDir::new();
     let path = dir.0.join("socket");
@@ -153,8 +147,8 @@ fn a_connection_takes_file_descriptors_as_its_listener_did() {
     let _accepted = [listener.accept().unwrap(), listener.accept().unwrap()];
     let fd = super::pipe();
 
-    sendmsg(&early, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap();
-    let error = sendmsg(&late, &[IoSlice::new(b"x")], &[fd.as_fd()]).unwrap_err();
+    super::send(&early, b"x", &[fd.as_fd()]).unwrap();
+    let error = super::send(&late, b"x", &[fd.as_fd()]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
 }
 

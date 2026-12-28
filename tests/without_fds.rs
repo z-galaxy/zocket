@@ -6,12 +6,9 @@
 
 #![cfg(unix)]
 
-use std::{
-    io::IoSlice,
-    os::{fd::AsFd, unix::net::UnixStream},
-};
+use std::os::{fd::AsFd, unix::net::UnixStream};
 
-use zocket::{Received, Socket};
+use zocket::{Message, Received, Socket};
 
 #[test]
 fn a_read_without_file_descriptors_leaves_none_open() {
@@ -33,7 +30,9 @@ fn a_read_without_file_descriptors_leaves_none_open() {
 /// Sends bytes from `client` to `server` along with file descriptors of `fd`, and reads them
 /// without the file descriptors.
 fn send_and_read(client: &UnixStream, server: &Socket<UnixStream>, fd: &impl AsFd) -> Received {
-    zocket::sendmsg(client, &[IoSlice::new(b"hello")], &[fd.as_fd(); 8]).unwrap();
+    Socket::new(client)
+        .send(&Message::new(b"hello").with_fds(&[fd.as_fd(); 8]))
+        .unwrap();
 
     let before = open_fds();
     let received = server.recv_without_fds(&mut [0; 16]).unwrap();

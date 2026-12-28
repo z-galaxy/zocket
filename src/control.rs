@@ -12,7 +12,7 @@ use libc::{c_int, c_uint, cmsghdr};
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::Credentials;
-use crate::MAX_FDS;
+use crate::Message;
 
 /// The control messages that go along with a send.
 pub(crate) struct Outgoing {
@@ -33,9 +33,9 @@ impl Outgoing {
     ///
     /// # Errors
     ///
-    /// An [`io::ErrorKind::InvalidInput`] error if `fds` are more than [`MAX_FDS`].
+    /// An [`io::ErrorKind::InvalidInput`] error if `fds` are more than [`Message::MAX_FDS`].
     pub(crate) fn push_fds(&mut self, fds: &[BorrowedFd<'_>]) -> io::Result<()> {
-        if fds.len() > MAX_FDS {
+        if fds.len() > Message::MAX_FDS {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "more file descriptors than a read has room for",
@@ -89,9 +89,14 @@ impl Outgoing {
         Ok(())
     }
 
-    /// How many bytes the messages take, which is 0 for none.
+    /// How many bytes the messages take.
     pub(crate) fn len(&self) -> usize {
         self.len
+    }
+
+    /// Whether there are no messages.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// The start of the messages, aligned as their headers are.
@@ -298,18 +303,19 @@ pub(crate) const RECV_SPACE_WITHOUT_FDS: usize = CREDENTIALS_SPACE;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub(crate) const RECV_SPACE_WITHOUT_FDS: usize = RECV_SPACE;
 
-/// The room for the control messages that a read takes: [`MAX_FDS`] file descriptors and, on Linux
-/// and Android, the credentials of the sender and file descriptors of its process and of its
-/// thread, which the kernel passes along to a socket that asks for them.
-pub(crate) const RECV_SPACE: usize = space(MAX_FDS * size_of::<c_int>()) + RECV_EXTRA_SPACE;
+/// The room for the control messages that a read takes: [`Message::MAX_FDS`] file descriptors and,
+/// on Linux and Android, the credentials of the sender and file descriptors of its process and of
+/// its thread, which the kernel passes along to a socket that asks for them.
+pub(crate) const RECV_SPACE: usize =
+    space(Message::MAX_FDS * size_of::<c_int>()) + RECV_EXTRA_SPACE;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const RECV_EXTRA_SPACE: usize = space(size_of::<libc::ucred>()) + 2 * space(size_of::<c_int>());
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const RECV_EXTRA_SPACE: usize = 0;
 
-/// The room for the control messages that a send writes: [`MAX_FDS`] file descriptors and the
-/// credentials that go along on Linux, Android, FreeBSD and DragonFly.
-const SEND_SPACE: usize = space(MAX_FDS * size_of::<c_int>()) + CREDENTIALS_SPACE;
+/// The room for the control messages that a send writes: [`Message::MAX_FDS`] file descriptors and
+/// the credentials that go along on Linux, Android, FreeBSD and DragonFly.
+const SEND_SPACE: usize = space(Message::MAX_FDS * size_of::<c_int>()) + CREDENTIALS_SPACE;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const CREDENTIALS_SPACE: usize = space(size_of::<libc::ucred>());
 #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]

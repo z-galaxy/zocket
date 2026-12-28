@@ -6,15 +6,12 @@
 
 #![cfg(target_os = "linux")]
 
-use std::{
-    io::IoSlice,
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::net::UnixStream,
-    },
+use std::os::{
+    fd::{AsFd, AsRawFd},
+    unix::net::UnixStream,
 };
 
-use zocket::Socket;
+use zocket::{Message, Socket};
 
 #[test]
 fn the_pidfd_of_the_sender_is_closed() {
@@ -39,7 +36,9 @@ fn the_pidfd_of_the_sender_is_closed() {
         return;
     }
     let (pipe, _) = std::io::pipe().unwrap();
-    zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &[pipe.as_fd()]).unwrap();
+    Socket::new(&client)
+        .send(&Message::new(b"hello").with_fds(&[pipe.as_fd()]))
+        .unwrap();
 
     let before = open_fds();
     let received = Socket::new(&server).recv(&mut [0; 16]).unwrap();

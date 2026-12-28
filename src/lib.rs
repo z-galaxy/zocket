@@ -27,6 +27,10 @@ mod ids;
 #[cfg(unix)]
 pub use ids::{Gid, Pid, Uid};
 #[cfg(unix)]
+mod message;
+#[cfg(unix)]
+pub use message::Message;
+#[cfg(unix)]
 mod options;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use options::Domain;
@@ -44,23 +48,10 @@ pub use recv::Received;
 mod room;
 #[cfg(unix)]
 mod send;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub use send::sendmsg_with_credentials;
-#[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
-pub use send::sendmsg_with_own_credentials;
-#[cfg(unix)]
-pub use send::{sendmsg, sendmsg_to};
 #[cfg(unix)]
 mod socket;
 #[cfg(unix)]
 pub use socket::Socket;
-
-/// The most file descriptors that a read has room for, and that a send takes.
-///
-/// Linux passes no more than 253 along with one send, and a read takes those of one send at most,
-/// so they always fit there.
-#[cfg(unix)]
-pub const MAX_FDS: usize = 1024;
 
 #[cfg(test)]
 mod tests;

@@ -4,7 +4,7 @@ use crate::{Gid, Pid, Uid};
 
 /// The credentials of a process, as they go along with a message over a unix socket on Linux and
 /// Android: see [`Received::credentials`](crate::Received::credentials) and
-/// [`sendmsg_with_credentials`](crate::sendmsg_with_credentials).
+/// [`Message::with_credentials`](crate::Message::with_credentials).
 ///
 /// This type is only available on Linux and Android.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

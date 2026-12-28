@@ -13,14 +13,13 @@
 
 use std::{
     fs::File,
-    io::IoSlice,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::net::UnixStream,
     },
 };
 
-use zocket::Socket;
+use zocket::{Message, Socket};
 
 /// The kernel drops the file descriptors that the process may not open: Linux those beyond the
 /// limit, and passes the rest, along with the bytes, and the others all of them, failing the read,
@@ -32,10 +31,14 @@ fn file_descriptors_beyond_the_limit_are_dropped() {
     let server = Socket::new(server);
     let pipes: Vec<OwnedFd> = (0..3).map(|_| pipe()).collect();
     let fds: Vec<_> = pipes.iter().map(AsFd::as_fd).collect();
-    zocket::sendmsg(&client, &[IoSlice::new(b"hello")], &fds).unwrap();
+    Socket::new(&client)
+        .send(&Message::new(b"hello").with_fds(&fds))
+        .unwrap();
     // A message sent before the first is read, as one of a protocol that pipelines its messages is.
     let next = pipe();
-    zocket::sendmsg(&client, &[IoSlice::new(b"world")], &[next.as_fd()]).unwrap();
+    Socket::new(&client)
+        .send(&Message::new(b"world").with_fds(&[next.as_fd()]))
+        .unwrap();
 
     let mut buffer = [0; 16];
     let received = {
