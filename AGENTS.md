@@ -11,14 +11,14 @@ zocket passes file descriptors and credentials over unix sockets. zbus, busd, zl
 did that in a way of their own; zocket is the one implementation that they share. Its API:
 
 * `Socket` wraps a socket, borrowed or owned, and the calls on that socket are its methods.
-* `Socket::recv` reads bytes along with the file descriptors that came with them.
-  `Socket::recv_without_fds` reads the bytes without the file descriptors, and on Linux and Android
-  `Socket::set_pass_fds` has a socket refuse them. A Varlink service or client that expects none
-  has to do so (zlink).
-* `Socket::send` sends a `Message`: bytes, and the file descriptors and credentials that go along
-  with them. On Linux, a message can claim any credentials, and the kernel checks whether the sender
-  may. On FreeBSD, it can hold those of the sender alone. `Socket::send_to` sends a datagram to an
-  address.
+* `Message` is what a socket sends and receives: bytes, and the file descriptors and credentials
+  that go along with them.
+* `Socket::send` sends a `Message`. On Linux, a message can claim any credentials, and the kernel
+  checks whether the sender may. On FreeBSD, it can hold those of the sender alone.
+  `Socket::send_to` sends a datagram to an address.
+* `Socket::recv` receives a `Message`. `Socket::recv_without_fds` receives one without its file
+  descriptors, and on Linux and Android `Socket::set_pass_fds` has a socket refuse them. A Varlink
+  service or client that expects none has to do so (zlink).
 * `Socket::peer_credentials` tells who is at the other end of a socket.
 * `Socket::socket_type` tells the type of a socket, and on Linux and Android `Socket::domain` tells
   its domain and `Socket::is_listening` whether it is listening. busd checks these of the socket
@@ -90,8 +90,8 @@ src/
 ├── lib.rs                 # Re-exports the API below; the README is the crate docs on unix
 ├── not-unix.md            # The crate docs on Windows and WASI's preview 2
 ├── socket.rs              # Socket, which wraps a socket: the calls on a socket are its methods
-├── recv.rs                # A read, and Received: what came along with its bytes
-├── message.rs             # Message: the bytes of a write, and what goes along with them
+├── message.rs             # Message: bytes, and what goes along with them, sent or received
+├── recv.rs                # A read of a Message
 ├── send.rs                # A write of a Message
 ├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
 ├── control.rs             # Outgoing and Incoming, the control messages of a send and of a read:
@@ -123,6 +123,13 @@ tests/without_fds.rs       # [unix] A read without FDs leaves none of those that
 tests/winsock.rs           # [Windows] Winsock is started for the first socket of the process
 ```
 
+A `Message` to send borrows its bytes and its FDs. A received one owns its FDs and borrows its bytes
+from the buffer that they were read into. `Socket::recv` takes this buffer as an argument: zbus,
+busd and zlink read into buffers of their own. These can hold the start of a message already, so a
+buffer in the `Socket` would cost a copy with each read. The three also wrap a reference to the
+stream of their async runtime in a `Socket` for each call. So no `Socket` lasts long enough to keep
+a buffer.
+
 A read has room for the control messages of `Message::MAX_FDS` FDs, and, on Linux, for those of
 credentials and pidfds too. A message takes no more FDs than that, so a read never drops FDs for
 want of room.
@@ -131,16 +138,16 @@ A read without FDs (`Socket::recv_without_fds`) has room on Linux and Android fo
 alone, which has the kernel close the FDs rather than give them to the process, but where the socket
 doesn't ask for credentials: the kernel then puts a few FDs in their room. Elsewhere it has the room
 of any read, as not every kernel closes the FDs that a read has no room for. It closes whatever FDs
-it takes, and sets `Received::control_truncated` where it does. The kernel sets the flag too where
-it drops other control data for want of room, so the flag doesn't tell alone that the peer sent FDs.
+it takes, and `Message::is_control_truncated` then tells so. The kernel sets that flag too where it
+drops other control data for want of room, so the flag doesn't tell alone that the peer sent FDs.
 On Linux, it writes a timestamp (`SO_TIMESTAMP` and the like, which datagram and seqpacket sockets
 get) before the credentials, so that the timestamp takes their room and the credentials are dropped,
 and a pidfd after them, so that the pidfd is dropped.
 Each FD that a read hands out is close-on-exec: `MSG_CMSG_CLOEXEC` makes it so where the platform
 has it, and `fcntl` otherwise, right after the read. Where the kernel drops some of the FDs, as
 Linux does those beyond the limit of open FDs of the process, a read hands out those before the
-first that it dropped, closes the rest and sets `Received::control_truncated`: the FDs that it
-hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
+first that it dropped, closes the rest, and `Message::is_control_truncated` tells so: the FDs that
+it hands out are always the first of those that were sent. FreeBSD and Apple's platforms fail such a
 read instead, and the next read takes its bytes, without the FDs.
 
 A send passes `MSG_NOSIGNAL` where the platform has it, so that a send to a peer that is gone fails

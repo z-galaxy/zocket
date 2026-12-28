@@ -20,12 +20,12 @@ the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stab
 makes these calls on std's types. They are safe functions, or methods of a [`Socket`] that wraps the
 socket:
 
-* [`Socket::recv`] reads bytes from a socket, with the file descriptors that came along, and tells
-  whether the kernel dropped any of them. [`Socket::recv_without_fds`] reads the bytes and discards
-  the file descriptors that come along, for a socket that expects none.
 * [`Socket::send`] sends a [`Message`]: bytes, and the file descriptors and credentials that go
   along with them. [`Socket::send_to`] sends one to the socket at an address, such as that of a
   service manager.
+* [`Socket::recv`] receives a [`Message`]. The message tells whether the read dropped control data,
+  such as file descriptors. [`Socket::recv_without_fds`] discards the file descriptors that come
+  along, for a socket that expects none.
 * [`Socket::peer_credentials`] tells who is at the other end of a socket: the user, the group and
   the process.
 * [`Socket::socket_type`] tells the type of a socket. On Linux and Android, [`Socket::domain`] tells
@@ -61,19 +61,19 @@ let sent = Socket::new(&client).send(&Message::new(b"hello").with_fds(&fds))?;
 assert_eq!(sent, 5);
 
 let mut buffer = [0; 16];
-let received = Socket::new(&server).recv(&mut buffer)?;
-assert_eq!(&buffer[..received.len], b"hello");
-assert_eq!(received.fds.len(), 1);
+let message = Socket::new(&server).recv(&mut buffer)?;
+assert_eq!(&*message.bytes(), b"hello");
+assert_eq!(message.fds().len(), 1);
 # Ok::<(), std::io::Error>(())
 ```
 
 [`Socket`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html
-[`Socket::recv`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv
-[`Socket::recv_without_fds`]:
-    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv_without_fds
 [`Socket::send`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.send
 [`Message`]: https://docs.rs/zocket/latest/zocket/struct.Message.html
 [`Socket::send_to`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.send_to
+[`Socket::recv`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv
+[`Socket::recv_without_fds`]:
+    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.recv_without_fds
 [`Socket::peer_credentials`]:
     https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.peer_credentials
 [`Socket::socket_type`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.socket_type

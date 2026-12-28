@@ -32,8 +32,9 @@ fn a_send_waits_for_the_peer_to_read() {
         server.read_exact(&mut vec![0; len]).unwrap();
         assert_eq!(sent.join().unwrap().unwrap(), 1);
     });
-    let received = Socket::new(&server).recv(&mut [0]).unwrap();
-    assert_eq!(received.fds.len(), 1);
+    let mut buffer = [0; 1];
+    let received = Socket::new(&server).recv(&mut buffer).unwrap();
+    assert_eq!(received.fds().len(), 1);
 }
 
 /// A send goes on once the peer has read, however small the receive buffer of the peer is.
@@ -163,9 +164,10 @@ fn a_failed_send_leaves_no_fds_behind() {
         sent.join().unwrap().unwrap_err();
     });
     let socket = Socket::new(&server);
-    let received = socket.recv(&mut vec![0; len]).unwrap();
-    assert_eq!(received.len, len - control_len);
-    assert!(received.fds.is_empty());
+    let mut buffer = vec![0; len];
+    let received = socket.recv(&mut buffer).unwrap();
+    assert_eq!(received.bytes().len(), len - control_len);
+    assert!(received.fds().is_empty());
     // File descriptors without any bytes would only come with the next read.
     server.set_nonblocking(true).unwrap();
     let error = socket.recv(&mut [0]).unwrap_err();

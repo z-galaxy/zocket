@@ -42,8 +42,6 @@ mod peer;
 pub use peer::PeerCredentials;
 #[cfg(unix)]
 mod recv;
-#[cfg(unix)]
-pub use recv::Received;
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
 mod room;
 #[cfg(unix)]

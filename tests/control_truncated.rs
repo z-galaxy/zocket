@@ -52,9 +52,9 @@ fn file_descriptors_beyond_the_limit_are_dropped() {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let received = received.unwrap();
-        assert_eq!(&buffer[..received.len], b"hello");
-        assert!(received.control_truncated);
-        let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+        assert_eq!(&*received.bytes(), b"hello");
+        assert!(received.is_control_truncated());
+        let inodes: Vec<_> = received.fds().iter().map(inode).collect();
         assert_eq!(inodes, [inode(&pipes[0])]);
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -72,15 +72,15 @@ fn file_descriptors_beyond_the_limit_are_dropped() {
         assert_eq!(e.raw_os_error(), Some(libc::EMFILE), "{e}");
 
         let received = server.recv(&mut buffer).unwrap();
-        assert_eq!(&buffer[..received.len], b"hello");
-        assert!(received.fds.is_empty());
-        assert!(!received.control_truncated);
+        assert_eq!(&*received.bytes(), b"hello");
+        assert!(received.fds().is_empty());
+        assert!(!received.is_control_truncated());
     }
 
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"world");
-    assert!(!received.control_truncated);
-    let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+    assert_eq!(&*received.bytes(), b"world");
+    assert!(!received.is_control_truncated());
+    let inodes: Vec<_> = received.fds().iter().map(inode).collect();
     assert_eq!(inodes, [inode(&next)]);
 }
 

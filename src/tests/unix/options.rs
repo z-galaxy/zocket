@@ -117,13 +117,13 @@ fn a_socket_that_takes_no_file_descriptors_fails_their_sends() {
     super::send(&client, b"y", &[]).unwrap();
     let mut buffer = [0; 2];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"y");
+    assert_eq!(&*received.bytes(), b"y");
 
     server.set_pass_fds(true).unwrap();
     super::send(&client, b"z", &[fd.as_fd()]).unwrap();
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"z");
-    assert_eq!(received.fds.len(), 1);
+    assert_eq!(&*received.bytes(), b"z");
+    assert_eq!(received.fds().len(), 1);
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let error = Socket::new(&listener).set_pass_fds(false).unwrap_err();

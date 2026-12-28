@@ -37,15 +37,15 @@ fn file_descriptors_go_along_with_the_bytes() {
 
     let mut buffer = [0; 5];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"hello");
-    let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+    assert_eq!(&*received.bytes(), b"hello");
+    let inodes: Vec<_> = received.fds().iter().map(inode).collect();
     assert_eq!(inodes, [inode(&first), inode(&second)]);
-    assert!(!received.truncated);
-    assert!(!received.control_truncated);
+    assert!(!received.is_truncated());
+    assert!(!received.is_control_truncated());
     let mut buffer = [0; 16];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b", world");
-    assert!(received.fds.is_empty());
+    assert_eq!(&*received.bytes(), b", world");
+    assert!(received.fds().is_empty());
 }
 
 /// A read without file descriptors takes the bytes that came along with some, and tells that some
@@ -62,13 +62,13 @@ fn a_read_without_file_descriptors_takes_the_bytes_alone() {
     // for the five bytes sent with the file descriptors alone.
     let mut buffer = [0; 5];
     let received = server.recv_without_fds(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"hello");
-    assert!(received.fds.is_empty());
-    assert!(received.control_truncated);
+    assert_eq!(&*received.bytes(), b"hello");
+    assert!(received.fds().is_empty());
+    assert!(received.is_control_truncated());
     let mut buffer = [0; 16];
     let received = server.recv_without_fds(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b", world");
-    assert!(!received.control_truncated);
+    assert_eq!(&*received.bytes(), b", world");
+    assert!(!received.is_control_truncated());
 }
 
 /// The file descriptors that a read receives are close-on-exec, whatever they were in the sender.
@@ -79,10 +79,11 @@ fn received_file_descriptors_are_close_on_exec() {
     set_cloexec(&fd, false);
 
     send(&client, b"x", &[fd.as_fd()]).unwrap();
-    let received = server.recv(&mut [0; 1]).unwrap();
+    let mut buffer = [0; 1];
+    let received = server.recv(&mut buffer).unwrap();
 
-    assert_eq!(received.fds.len(), 1);
-    assert!(is_cloexec(&received.fds[0]));
+    assert_eq!(received.fds().len(), 1);
+    assert!(is_cloexec(&received.fds()[0]));
 }
 
 /// A datagram longer than the buffer of a read is truncated, and the rest of it lost, whereas the
@@ -95,21 +96,21 @@ fn a_read_truncates_datagrams_alone() {
 
     let mut buffer = [0; 4];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"hell");
-    assert!(received.truncated);
+    assert_eq!(&*received.bytes(), b"hell");
+    assert!(received.is_truncated());
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"word");
-    assert!(received.truncated);
+    assert_eq!(&*received.bytes(), b"word");
+    assert!(received.is_truncated());
 
     let (client, server) = stream_pair();
     send(&client, b"hello", &[]).unwrap();
 
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"hell");
-    assert!(!received.truncated);
+    assert_eq!(&*received.bytes(), b"hell");
+    assert!(!received.is_truncated());
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"o");
-    assert!(!received.truncated);
+    assert_eq!(&*received.bytes(), b"o");
+    assert!(!received.is_truncated());
 }
 
 /// A read fails with `WouldBlock` on a non-blocking socket that has nothing to read, and is 0
@@ -126,9 +127,10 @@ fn a_read_waits_only_as_the_socket_does() {
         server
     };
 
-    let received = server.recv(&mut [0; 16]).unwrap();
-    assert_eq!(received.len, 0);
-    assert!(received.fds.is_empty());
+    let mut buffer = [0; 16];
+    let received = server.recv(&mut buffer).unwrap();
+    assert!(received.bytes().is_empty());
+    assert!(received.fds().is_empty());
 }
 
 /// On Linux, a read of a stream socket fails with `ECONNRESET` once the peer closed its end with
@@ -147,10 +149,10 @@ fn a_stream_peer_that_closed_with_bytes_unread_is_the_end_of_the_input() {
 
     let mut buffer = [0; 16];
     let received = client.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"last");
+    assert_eq!(&*received.bytes(), b"last");
     let received = client.recv(&mut buffer).unwrap();
-    assert_eq!(received.len, 0);
-    assert!(received.fds.is_empty());
+    assert!(received.bytes().is_empty());
+    assert!(received.fds().is_empty());
 }
 
 /// A reset of a TCP connection can lose bytes that the peer sent. So a read then fails, rather than
@@ -192,11 +194,11 @@ fn a_reset_comes_before_the_datagrams_of_the_peer() {
     let e = socket.recv(&mut buffer).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
     let received = socket.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"one");
+    assert_eq!(&*received.bytes(), b"one");
     let received = socket.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"two");
+    assert_eq!(&*received.bytes(), b"two");
     let received = socket.recv(&mut buffer).unwrap();
-    assert_eq!(received.len, 0);
+    assert!(received.bytes().is_empty());
 }
 
 /// A write to a peer that closed its end fails with `EPIPE`, and raises no `SIGPIPE`, which ends a
@@ -287,10 +289,11 @@ fn file_descriptors_go_along_with_bytes_alone() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(send(&client, b"", &[]).unwrap(), 0);
 
-    let received = server.recv(&mut [0; 16]).unwrap();
-    assert_eq!(received.len, 0);
-    assert!(received.fds.is_empty());
-    let e = server.recv(&mut [0; 16]).unwrap_err();
+    let mut buffer = [0; 16];
+    let received = server.recv(&mut buffer).unwrap();
+    assert!(received.bytes().is_empty());
+    assert!(received.fds().is_empty());
+    let e = server.recv(&mut buffer).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
 }
 
@@ -330,8 +333,8 @@ fn a_datagram_goes_to_its_address() {
 
     let mut buffer = [0; 16];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"READY=1");
-    let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+    assert_eq!(&*received.bytes(), b"READY=1");
+    let inodes: Vec<_> = received.fds().iter().map(inode).collect();
     assert_eq!(inodes, [inode(&fd)]);
 }
 
@@ -350,7 +353,7 @@ fn a_datagram_goes_to_its_abstract_address() {
 
     let mut buffer = [0; 16];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"hello");
+    assert_eq!(&*received.bytes(), b"hello");
 }
 
 /// A datagram can't go to an unnamed address, which names no socket.
@@ -376,15 +379,16 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
 
     let (client, server) = stream_pair();
     let ours = own_credentials();
+    let mut buffer = [0; 16];
 
     send(&client, b"before", &[]).unwrap();
-    let received = server.recv(&mut [0; 6]).unwrap();
-    assert_eq!(received.credentials, None);
+    let received = server.recv(&mut buffer).unwrap();
+    assert_eq!(received.credentials(), None);
 
     server.set_pass_credentials(true).unwrap();
     send(&client, b"after", &[]).unwrap();
-    let received = server.recv(&mut [0; 5]).unwrap();
-    assert_eq!(received.credentials, Some(ours));
+    let received = server.recv(&mut buffer).unwrap();
+    assert_eq!(received.credentials(), Some(ours));
 
     let fd = pipe();
     client
@@ -394,9 +398,9 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
                 .with_credentials(ours),
         )
         .unwrap();
-    let received = server.recv(&mut [0; 5]).unwrap();
-    assert_eq!(received.credentials, Some(ours));
-    assert_eq!(received.fds.len(), 1);
+    let received = server.recv(&mut buffer).unwrap();
+    assert_eq!(received.credentials(), Some(ours));
+    assert_eq!(received.fds().len(), 1);
 
     let no_pid = Credentials { pid: None, ..ours };
     let e = client
@@ -405,10 +409,10 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
 
     send(&client, b"fds", &[fd.as_fd()]).unwrap();
-    let received = server.recv_without_fds(&mut [0; 3]).unwrap();
-    assert_eq!(received.credentials, Some(ours));
-    assert!(received.fds.is_empty());
-    assert!(received.control_truncated);
+    let received = server.recv_without_fds(&mut buffer).unwrap();
+    assert_eq!(received.credentials(), Some(ours));
+    assert!(received.fds().is_empty());
+    assert!(received.is_control_truncated());
 }
 
 /// On Linux, a message claims no process that doesn't exist, whether it goes to the peer of its
@@ -457,8 +461,8 @@ fn own_credentials_go_along_with_a_message() {
     client.send(&message).unwrap();
     let mut buffer = [1; 4];
     let received = server.recv(&mut buffer).unwrap();
-    assert_eq!(&buffer[..received.len], b"\0");
-    assert!(!received.control_truncated);
+    assert_eq!(&*received.bytes(), b"\0");
+    assert!(!received.is_control_truncated());
 }
 
 /// On FreeBSD, both file descriptors and the credentials of the process go along with a message.
@@ -474,10 +478,11 @@ fn file_descriptors_go_along_with_own_credentials() {
     assert!(server.borrowed().recv_credentials().is_some());
 
     client.send(&message).unwrap();
-    let received = server.recv(&mut [1; 4]).unwrap();
-    let inodes: Vec<_> = received.fds.iter().map(inode).collect();
+    let mut buffer = [1; 4];
+    let received = server.recv(&mut buffer).unwrap();
+    let inodes: Vec<_> = received.fds().iter().map(inode).collect();
     assert_eq!(inodes, [inode(&fd)]);
-    assert!(!received.control_truncated);
+    assert!(!received.is_control_truncated());
 }
 
 /// On DragonFly, a message with both file descriptors and the credentials of the process goes

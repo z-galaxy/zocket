@@ -10,7 +10,7 @@ use std::{
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::{Domain, options::SO_PASSRIGHTS};
-use crate::{Message, PeerCredentials, Received, SocketType, control};
+use crate::{Message, PeerCredentials, SocketType, control};
 
 /// A socket, with calls that std has no stable API for.
 ///
@@ -51,19 +51,26 @@ where
         Self(socket)
     }
 
-    /// Receives bytes into `buffer`, with the file descriptors that come along with them.
+    /// Receives a message: bytes, which go into `buffer`, and the file descriptors that come along
+    /// with them.
     ///
     /// This is one read of the socket. It waits only as long as the socket does. On a non-blocking
     /// socket, it fails with [`io::ErrorKind::WouldBlock`] if there is nothing to read. It is then
     /// for the caller to wait until the socket is readable, and to call it again. It fails with
     /// [`io::ErrorKind::Interrupted`] if a signal interrupts it, having read nothing.
     ///
-    /// On a stream socket, 0 bytes, with room for some in `buffer`, is the end of the input: the
-    /// peer closed its end, and all that it sent was read. On Linux and Android, a peer that closes
-    /// its end without reading all that it was sent makes a read of a unix stream socket fail with
-    /// `ECONNRESET` once all that it sent was read. This returns 0 bytes then too. If the peer
-    /// resets a TCP connection, this fails with the error. Such a reset can lose bytes that the
-    /// peer sent.
+    /// The message borrows `buffer`. [`Message::into_fds`] takes its file descriptors out, and
+    /// leaves `buffer` free for other uses.
+    ///
+    /// A stream socket keeps no boundaries between messages. The message that this returns can hold
+    /// the bytes of several sends, or some of those of one.
+    ///
+    /// On a stream socket, a message of no bytes, with room for some in `buffer`, is the end of the
+    /// input: the peer closed its end, and all that it sent was read. On Linux and Android, a peer
+    /// that closes its end without reading all that it was sent makes a read of a unix stream
+    /// socket fail with `ECONNRESET` once all that it sent was read. This returns a message of no
+    /// bytes then too. If the peer resets a TCP connection, this fails with the error. Such a reset
+    /// can lose bytes that the peer sent.
     ///
     /// The file descriptors are close-on-exec, so that no program that the process executes
     /// inherits them. Apple's platforms, and some others, such as Solaris, have no way to receive
@@ -79,7 +86,7 @@ where
     ///
     /// The error of the read. On FreeBSD and Apple's platforms, a read fails if the kernel can't
     /// give the process the file descriptors that came along with the bytes (see
-    /// [`Received::control_truncated`]).
+    /// [`Message::is_control_truncated`]).
     ///
     /// # Example
     ///
@@ -92,23 +99,23 @@ where
     /// Socket::new(&client).send(&Message::new(b"hello"))?;
     ///
     /// let mut buffer = [0; 4];
-    /// let received = Socket::new(&server).recv(&mut buffer)?;
-    /// assert_eq!(&buffer[..received.len], b"hell");
-    /// assert!(received.truncated);
-    /// assert!(received.fds.is_empty());
+    /// let message = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&*message.bytes(), b"hell");
+    /// assert!(message.is_truncated());
+    /// assert!(message.fds().is_empty());
     /// # Ok::<(), std::io::Error>(())
     /// ```
-    pub fn recv(&self, buffer: &mut [u8]) -> io::Result<Received> {
+    pub fn recv<'a>(&self, buffer: &'a mut [u8]) -> io::Result<Message<'a>> {
         self.borrowed()
             .recv_with_space::<{ control::RECV_SPACE }>(buffer)
     }
 
-    /// Receives bytes into `buffer` as [`recv`](Self::recv) does, but closes the file descriptors
-    /// that come along with them. This is for a socket that expects none.
+    /// Receives a message as [`recv`](Self::recv) does, but closes the file descriptors that come
+    /// along with its bytes. This is for a socket that expects none.
     ///
-    /// [`Received::fds`] is always empty. [`Received::control_truncated`] is set if file
-    /// descriptors came along. The kernel also sets that flag if it drops other control data for
-    /// want of room. So the flag doesn't tell alone that the peer sent file descriptors.
+    /// The message never has file descriptors. [`Message::is_control_truncated`] tells if some came
+    /// along. It is also true if the kernel drops other control data for want of room. So it
+    /// doesn't tell alone that the peer sent file descriptors.
     ///
     /// The read closes the file descriptors that the kernel gives the process. On Linux and
     /// Android, these are a few at most, because the kernel closes the others itself. There,
@@ -139,20 +146,16 @@ where
     /// Socket::new(&client).send(&Message::new(b"hello").with_fds(&[pipe.as_fd()]))?;
     ///
     /// let mut buffer = [0; 16];
-    /// let received = Socket::new(&server).recv_without_fds(&mut buffer)?;
-    /// assert_eq!(&buffer[..received.len], b"hello");
-    /// assert!(received.fds.is_empty());
-    /// assert!(received.control_truncated);
+    /// let message = Socket::new(&server).recv_without_fds(&mut buffer)?;
+    /// assert_eq!(&*message.bytes(), b"hello");
+    /// assert!(message.fds().is_empty());
+    /// assert!(message.is_control_truncated());
     /// # Ok::<(), std::io::Error>(())
     /// ```
-    pub fn recv_without_fds(&self, buffer: &mut [u8]) -> io::Result<Received> {
-        let mut received = self
-            .borrowed()
-            .recv_with_space::<{ control::RECV_SPACE_WITHOUT_FDS }>(buffer)?;
-        received.control_truncated |= !received.fds.is_empty();
-        received.fds.clear();
-
-        Ok(received)
+    pub fn recv_without_fds<'a>(&self, buffer: &'a mut [u8]) -> io::Result<Message<'a>> {
+        self.borrowed()
+            .recv_with_space::<{ control::RECV_SPACE_WITHOUT_FDS }>(buffer)
+            .map(Message::without_fds)
     }
 
     /// Sends `message`. The output is the number of bytes sent.
@@ -216,9 +219,9 @@ where
     /// assert_eq!(Socket::new(&client).send(&message)?, 5);
     ///
     /// let mut buffer = [0; 16];
-    /// let received = Socket::new(&server).recv(&mut buffer)?;
-    /// assert_eq!(&buffer[..received.len], b"hello");
-    /// assert_eq!(received.fds.len(), 1);
+    /// let message = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&*message.bytes(), b"hello");
+    /// assert_eq!(message.fds().len(), 1);
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub fn send(&self, message: &Message<'_>) -> io::Result<usize> {
@@ -255,8 +258,8 @@ where
     /// Socket::new(&client).send_to(&Message::new(b"READY=1"), &address)?;
     ///
     /// let mut buffer = [0; 16];
-    /// let received = Socket::new(&server).recv(&mut buffer)?;
-    /// assert_eq!(&buffer[..received.len], b"READY=1");
+    /// let message = Socket::new(&server).recv(&mut buffer)?;
+    /// assert_eq!(&*message.bytes(), b"READY=1");
     /// # std::fs::remove_dir_all(&dir)?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
@@ -319,7 +322,7 @@ where
     }
 
     /// Sets whether this unix socket receives the credentials of the sender along with each message
-    /// (`SO_PASSCRED`). [`recv`](Self::recv) hands them out as [`Received::credentials`].
+    /// (`SO_PASSCRED`). [`Message::credentials`] tells them.
     ///
     /// This method is only available on Linux and Android.
     ///

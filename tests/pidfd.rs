@@ -41,11 +41,12 @@ fn the_pidfd_of_the_sender_is_closed() {
         .unwrap();
 
     let before = open_fds();
-    let received = Socket::new(&server).recv(&mut [0; 16]).unwrap();
+    let mut buffer = [0; 16];
+    let received = Socket::new(&server).recv(&mut buffer).unwrap();
 
-    assert_eq!(received.len, 5);
-    assert!(!received.control_truncated);
-    assert_eq!(received.fds.len(), 1);
+    assert_eq!(received.bytes().len(), 5);
+    assert!(!received.is_control_truncated());
+    assert_eq!(received.fds().len(), 1);
     assert_eq!(open_fds(), before + 1);
 }
 
