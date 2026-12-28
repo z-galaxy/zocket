@@ -17,7 +17,8 @@ Pass file descriptors and credentials over unix sockets, and connect sockets wit
 A process can pass another the file descriptors that it has open, of files, pipes, sockets and the
 like, and tell it who it is, along with the bytes that it writes to a unix socket between them: in
 the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stable API. zocket
-makes these calls on std's types, as safe functions:
+makes these calls on std's types. They are safe functions, or methods of a [`Socket`] that wraps the
+socket:
 
 * [`recvmsg`] reads bytes from a socket, with the file descriptors that came along, and tells
   whether the kernel dropped any of them. [`recvmsg_without_fds`] reads the bytes and discards the
@@ -26,11 +27,11 @@ makes these calls on std's types, as safe functions:
   to the socket at an address, such as that of a service manager.
 * [`peer_credentials`] tells who is at the other end of a socket: the user, the group and the
   process.
-* [`socket_type`] tells the type of a socket, and on Linux and Android [`socket_domain`] tells its
-  domain and [`is_listening`] whether it is listening: checks for a socket that another process
-  passes, such as a service manager.
-* On Linux and Android, [`set_pass_rights`] has a socket refuse the file descriptors that its peer
-  sends it.
+* [`Socket::socket_type`] tells the type of a socket. On Linux and Android, [`Socket::domain`] tells
+  its domain, and [`Socket::is_listening`] whether it is listening. These check a socket that
+  another process passes, such as a service manager.
+* On Linux and Android, [`Socket::set_pass_fds`] has a socket refuse the file descriptors that its
+  peer sends it.
 * [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
   the listener to accept the connection, so a listener that has stopped accepting can't block the
   caller.
@@ -65,15 +66,18 @@ assert_eq!(received.fds.len(), 1);
 # Ok::<(), std::io::Error>(())
 ```
 
+[`Socket`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html
 [`recvmsg`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg.html
 [`recvmsg_without_fds`]: https://docs.rs/zocket/latest/zocket/fn.recvmsg_without_fds.html
 [`sendmsg`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg.html
 [`sendmsg_to`]: https://docs.rs/zocket/latest/zocket/fn.sendmsg_to.html
 [`peer_credentials`]: https://docs.rs/zocket/latest/zocket/fn.peer_credentials.html
-[`socket_type`]: https://docs.rs/zocket/latest/zocket/fn.socket_type.html
-[`socket_domain`]: https://docs.rs/zocket/latest/zocket/fn.socket_domain.html
-[`is_listening`]: https://docs.rs/zocket/latest/zocket/fn.is_listening.html
-[`set_pass_rights`]: https://docs.rs/zocket/latest/zocket/fn.set_pass_rights.html
+[`Socket::socket_type`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.socket_type
+[`Socket::domain`]: https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.domain
+[`Socket::is_listening`]:
+    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.is_listening
+[`Socket::set_pass_fds`]:
+    https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.set_pass_fds
 [`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
 [`connect_tcp_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_tcp_nonblocking.html
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock

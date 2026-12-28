@@ -368,7 +368,7 @@ fn a_datagram_goes_to_no_unnamed_address() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
-    use crate::{Credentials, sendmsg_with_credentials, set_pass_credentials};
+    use crate::{Credentials, Socket, sendmsg_with_credentials};
 
     let (client, server) = UnixStream::pair().unwrap();
     let ours = own_credentials();
@@ -377,7 +377,7 @@ fn credentials_go_along_with_messages_to_a_socket_that_asks_for_them() {
     let received = recvmsg(&server, &mut [0; 6]).unwrap();
     assert_eq!(received.credentials, None);
 
-    set_pass_credentials(&server, true).unwrap();
+    Socket::new(&server).set_pass_credentials(true).unwrap();
     sendmsg(&client, &[IoSlice::new(b"after")], &[]).unwrap();
     let received = recvmsg(&server, &mut [0; 5]).unwrap();
     assert_eq!(received.credentials, Some(ours));

@@ -21,7 +21,7 @@ mod control;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod credentials;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use credentials::{Credentials, set_pass_credentials};
+pub use credentials::Credentials;
 #[cfg(unix)]
 mod ids;
 #[cfg(unix)]
@@ -29,9 +29,9 @@ pub use ids::{Gid, Pid, Uid};
 #[cfg(unix)]
 mod options;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use options::{Domain, is_listening, set_pass_rights, socket_domain};
+pub use options::Domain;
 #[cfg(unix)]
-pub use options::{SocketType, socket_type};
+pub use options::SocketType;
 #[cfg(unix)]
 mod peer;
 #[cfg(unix)]
@@ -50,6 +50,10 @@ pub use send::sendmsg_with_credentials;
 pub use send::sendmsg_with_own_credentials;
 #[cfg(unix)]
 pub use send::{sendmsg, sendmsg_to};
+#[cfg(unix)]
+mod socket;
+#[cfg(unix)]
+pub use socket::Socket;
 
 /// The most file descriptors that a read has room for, and that a send takes.
 ///

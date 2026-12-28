@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{SocketType, options::getsockopt, socket_type};
+use crate::{Socket, SocketType};
 
 /// Whether `error`, with which a send over `socket` failed, only means that the socket has too
 /// little room left for `control_len` bytes of control data.
@@ -26,7 +26,7 @@ pub(crate) fn is_lacking(
     // Too many buffers fail with the same error. So does a datagram that is too large.
     if !is_too_long(error)
         || num_buffers > libc::IOV_MAX as usize
-        || socket_type(socket)? != SocketType::STREAM
+        || Socket::new(socket).socket_type()? != SocketType::STREAM
     {
         return Ok(false);
     }
@@ -37,7 +37,7 @@ pub(crate) fn is_lacking(
     //
     // SAFETY: The option is a `c_int`, of which any bytes are a valid value.
     let low_water_mark: libc::c_int =
-        unsafe { getsockopt(socket, libc::SOL_SOCKET, libc::SO_SNDLOWAT) }?;
+        unsafe { Socket::new(socket).option(libc::SOL_SOCKET, libc::SO_SNDLOWAT) }?;
 
     Ok(control_len < low_water_mark as usize)
 }
@@ -92,7 +92,7 @@ fn deadline(socket: BorrowedFd<'_>) -> io::Result<Option<Instant>> {
 
     // SAFETY: The option is a `timeval`, of which any bytes are a valid value.
     let timeout: libc::timeval =
-        unsafe { getsockopt(socket, libc::SOL_SOCKET, libc::SO_SNDTIMEO) }?;
+        unsafe { Socket::new(socket).option(libc::SOL_SOCKET, libc::SO_SNDTIMEO) }?;
     let timeout = Duration::new(timeout.tv_sec as u64, timeout.tv_usec as u32 * 1000);
     // A socket with no timeout has one of zero.
     if timeout.is_zero() {

@@ -164,10 +164,10 @@ pub fn sendmsg_to(
 /// Returns the number of bytes sent.
 ///
 /// The receiver gets the credentials only if its socket receives credentials (see
-/// [`set_pass_credentials`](crate::set_pass_credentials)), and then gets those of the sender with
-/// each message, whether the sender sent some or not: a process sends credentials to claim others
-/// than its own, such as those of a process that it acts for, which the kernel lets it do if it is
-/// privileged enough.
+/// [`Socket::set_pass_credentials`](crate::Socket::set_pass_credentials)), and then gets those of
+/// the sender with each message, whether the sender sent some or not: a process sends credentials
+/// to claim others than its own, such as those of a process that it acts for, which the kernel lets
+/// it do if it is privileged enough.
 ///
 /// This function is only available on Linux and Android.
 ///

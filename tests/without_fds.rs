@@ -21,7 +21,9 @@ fn a_read_without_file_descriptors_leaves_none_open() {
     // the sender, but where the socket asks for those.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        zocket::set_pass_credentials(&server, true).unwrap();
+        zocket::Socket::new(&server)
+            .set_pass_credentials(true)
+            .unwrap();
         let received = send_and_read(&client, &server, &pipe);
         assert!(received.credentials.is_some());
     }

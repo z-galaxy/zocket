@@ -91,12 +91,12 @@ mod imp {
     #[cfg(target_os = "linux")]
     use super::{FromRawFd, OwnedFd};
     use super::{Gid, PeerCredentials, Uid, pid};
-    use crate::{SocketType, options::getsockopt};
+    use crate::{Socket, SocketType};
 
     pub(super) fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
         // SAFETY: The option is a `ucred`, a struct of integers.
         let ucred: libc::ucred =
-            unsafe { getsockopt(socket, libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
+            unsafe { Socket::new(socket).option(libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
         // Where the socket holds no credentials of a peer, the kernel tells a user ID of -1, which
         // no process has, rather than fail.
         if ucred.uid == libc::uid_t::MAX {
@@ -118,7 +118,7 @@ mod imp {
     /// has it: `ENOTCONN` for a socket that connects to its peer, such as a stream socket, which
     /// isn't connected then, and `EINVAL` for a socket of datagrams.
     fn no_peer(socket: BorrowedFd<'_>) -> io::Error {
-        let errno = match crate::socket_type(socket).ok() {
+        let errno = match Socket::new(socket).socket_type().ok() {
             Some(SocketType::STREAM | SocketType::SEQPACKET) => libc::ENOTCONN,
             _ => libc::EINVAL,
         };
@@ -130,7 +130,9 @@ mod imp {
     #[cfg(target_os = "linux")]
     fn peer_pidfd(socket: BorrowedFd<'_>) -> io::Result<Option<OwnedFd>> {
         // SAFETY: The option is a `c_int`.
-        match unsafe { getsockopt::<libc::c_int>(socket, libc::SOL_SOCKET, libc::SO_PEERPIDFD) } {
+        let pidfd: io::Result<libc::c_int> =
+            unsafe { Socket::new(socket).option(libc::SOL_SOCKET, libc::SO_PEERPIDFD) };
+        match pidfd {
             // SAFETY: The kernel opened `pidfd` for this process, close-on-exec, and nothing else
             // owns it.
             Ok(pidfd) if pidfd >= 0 => Ok(Some(unsafe { OwnedFd::from_raw_fd(pidfd) })),
@@ -288,6 +290,9 @@ mod imp {
     use std::{io, os::fd::BorrowedFd};
 
     use super::{PeerCredentials, Pid, getpeereid};
+    // DragonFly has no option to read.
+    #[cfg(not(target_os = "dragonfly"))]
+    use crate::Socket;
 
     pub(super) fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
         let (uid, gid) = getpeereid(socket)?;
@@ -302,7 +307,7 @@ mod imp {
     #[cfg(target_vendor = "apple")]
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `pid_t`.
-        match unsafe { crate::options::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERPID) } {
+        match unsafe { Socket::new(socket).option(libc::SOL_LOCAL, libc::LOCAL_PEERPID) } {
             Ok(pid) => Ok(super::pid(pid)),
             // The socket tells the process of its peer only while it is connected to it, whereas
             // `getpeereid(3)` tells the user and the group from what the socket kept of them.
@@ -316,7 +321,7 @@ mod imp {
         // SAFETY: The option is an `xucred`, a struct of integers and of a union of an integer and
         // a pointer, which is never read as one.
         let xucred: libc::xucred =
-            unsafe { crate::options::getsockopt(socket, libc::SOL_LOCAL, libc::LOCAL_PEERCRED) }?;
+            unsafe { Socket::new(socket).option(libc::SOL_LOCAL, libc::LOCAL_PEERCRED) }?;
         if xucred.cr_version != libc::XUCRED_VERSION {
             return Ok(None);
         }
@@ -337,8 +342,7 @@ mod imp {
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // NetBSD has no name for the level of the options of unix sockets, which is 0.
         // SAFETY: The option is an `unpcbid`, a struct of integers.
-        let unpcbid: libc::unpcbid =
-            unsafe { crate::options::getsockopt(socket, 0, libc::LOCAL_PEEREID) }?;
+        let unpcbid: libc::unpcbid = unsafe { Socket::new(socket).option(0, libc::LOCAL_PEEREID) }?;
 
         Ok(super::pid(unpcbid.unp_pid))
     }
@@ -347,7 +351,7 @@ mod imp {
     fn peer_pid(socket: BorrowedFd<'_>) -> io::Result<Option<Pid>> {
         // SAFETY: The option is a `sockpeercred`, a struct of integers.
         let cred: libc::sockpeercred =
-            unsafe { crate::options::getsockopt(socket, libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
+            unsafe { Socket::new(socket).option(libc::SOL_SOCKET, libc::SO_PEERCRED) }?;
 
         Ok(super::pid(cred.pid))
     }

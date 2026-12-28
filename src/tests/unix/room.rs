@@ -12,7 +12,7 @@ use std::{
 use super::pipe;
 #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
 use crate::control;
-use crate::{options::setsockopt, recvmsg, sendmsg};
+use crate::{Socket, recvmsg, sendmsg};
 
 /// A send waits until the peer has read. On a non-blocking socket, it fails with `WouldBlock`.
 #[test]
@@ -199,5 +199,5 @@ fn fill(socket: &UnixStream) -> usize {
 /// Sets the option `name` of `socket`, which has to be a `c_int`, to `value`.
 fn set_option(socket: &UnixStream, name: libc::c_int, value: libc::c_int) {
     // SAFETY: The option is a `c_int`.
-    unsafe { setsockopt(socket.as_fd(), libc::SOL_SOCKET, name, &value) }.unwrap();
+    unsafe { Socket::new(socket).set_option(libc::SOL_SOCKET, name, &value) }.unwrap();
 }

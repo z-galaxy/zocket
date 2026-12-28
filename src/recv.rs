@@ -68,14 +68,14 @@ pub fn recvmsg(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<Received> {
 /// sent file descriptors.
 ///
 /// On Linux and Android, the read has room for the credentials of the sender alone, which a socket
-/// that asks for them gets (see `set_pass_credentials`). The kernel gives the process a few file
-/// descriptors in that room where the socket doesn't, and this closes them too. Other control data
-/// that the socket asks for takes room too, and the kernel drops what doesn't fit. It writes a
+/// that asks for them gets (see `Socket::set_pass_credentials`). The kernel gives the process a few
+/// file descriptors in that room where the socket doesn't, and this closes them too. Other control
+/// data that the socket asks for takes room too, and the kernel drops what doesn't fit. It writes a
 /// timestamp (`SO_TIMESTAMP`), which datagram and seqpacket sockets get, before the credentials,
-/// and the file descriptor of the sender's process (`SO_PASSPIDFD`) after them, so that a
-/// timestamp takes the room of the credentials, which the kernel then drops. A socket that gets
-/// timestamps and needs the credentials is read with [`recvmsg`], which has room for both. Neither
-/// function hands out timestamps or pidfds.
+/// and the file descriptor of the sender's process (`SO_PASSPIDFD`) after them, so that a timestamp
+/// takes the room of the credentials, which the kernel then drops. A socket that gets timestamps
+/// and needs the credentials is read with [`recvmsg`], which has room for both. Neither function
+/// hands out timestamps or pidfds.
 ///
 /// # Errors
 ///
@@ -134,8 +134,8 @@ fn recv<const N: usize>(socket: BorrowedFd<'_>, buffer: &mut [u8]) -> io::Result
         // of a TCP connection can lose bytes that the peer sent. Those are errors.
         #[cfg(any(target_os = "linux", target_os = "android"))]
         if e.raw_os_error() == Some(libc::ECONNRESET)
-            && crate::socket_domain(socket).ok() == Some(crate::Domain::UNIX)
-            && crate::socket_type(socket).ok() == Some(crate::SocketType::STREAM)
+            && crate::Socket::new(socket).domain().ok() == Some(crate::Domain::UNIX)
+            && crate::Socket::new(socket).socket_type().ok() == Some(crate::SocketType::STREAM)
         {
             return Ok(Received {
                 len: 0,
@@ -195,7 +195,7 @@ pub struct Received {
     /// this flag.
     pub control_truncated: bool,
     /// The credentials of the process that sent the bytes, if the socket receives them: see
-    /// [`set_pass_credentials`](crate::set_pass_credentials).
+    /// [`Socket::set_pass_credentials`](crate::Socket::set_pass_credentials).
     ///
     /// This field is only available on Linux and Android.
     #[cfg(any(target_os = "linux", target_os = "android"))]

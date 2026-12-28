@@ -7,20 +7,25 @@ more — follow the guidelines in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Project Overview
 
-zocket passes file descriptors and credentials over unix sockets: `recvmsg` and `sendmsg` read and
-write bytes along with the file descriptors that go with them, `sendmsg_to` sends a datagram to an
-address, the sends with credentials pass those of the sender along on Linux and FreeBSD, and
-`peer_credentials` tells who is at the other end of a socket. zbus, busd, zlink and zoter each did
-that in a way of their own; zocket is the one implementation that they share. `socket_type` tells
-the type of a socket, and on Linux and Android `socket_domain` tells its domain and `is_listening`
-whether it is listening: busd checks these of the socket that systemd passes it.
-`recvmsg_without_fds` reads bytes without the file descriptors that come along, and on Linux and
-Android `set_pass_rights` has a socket refuse them, as a Varlink service or client that expects
-none has to (zlink).
-`connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
-connection, which busd uses to tell a stale socket file from one that another bus listens on, and
-zruntime to connect its async unix streams. `connect_tcp_nonblocking` connects a TCP socket without
-waiting for the connection to be made, which zruntime uses to connect its async TCP streams.
+zocket passes file descriptors and credentials over unix sockets. zbus, busd, zlink and zoter each
+did that in a way of their own; zocket is the one implementation that they share. Its API:
+
+* `Socket` wraps a socket, borrowed or owned, and the calls on that socket are its methods.
+* `recvmsg` reads bytes along with the file descriptors that came with them. `recvmsg_without_fds`
+  reads the bytes without the file descriptors, and on Linux and Android `Socket::set_pass_fds` has
+  a socket refuse them. A Varlink service or client that expects none has to do so (zlink).
+* `sendmsg` writes bytes along with the file descriptors that go with them, and `sendmsg_to` sends a
+  datagram to an address. The sends with credentials pass those of the sender along on Linux and
+  FreeBSD.
+* `peer_credentials` tells who is at the other end of a socket.
+* `Socket::socket_type` tells the type of a socket, and on Linux and Android `Socket::domain` tells
+  its domain and `Socket::is_listening` whether it is listening. busd checks these of the socket
+  that systemd passes it.
+* `connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
+  connection. busd uses it to tell a stale socket file from one that another bus listens on, and
+  zruntime to connect its async unix streams.
+* `connect_tcp_nonblocking` connects a TCP socket without waiting for the connection to be made.
+  zruntime uses it to connect its async TCP streams.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
@@ -83,19 +88,18 @@ src/
 ├── lib.rs                 # Re-exports the API below, and MAX_FDS; the README is the crate docs on
 │                          # unix
 ├── not-unix.md            # The crate docs on Windows and WASI's preview 2
+├── socket.rs              # Socket, which wraps a socket: the calls on a socket are its methods
 ├── recv.rs                # recvmsg and Received: a read, and what came along with its bytes;
 │                          # recvmsg_without_fds, a read that takes no FDs
 ├── send.rs                # sendmsg, sendmsg_to, and the sends with the sender's credentials
 ├── room.rs                # [Apple, NetBSD] Wait for space to send file descriptors
 ├── control.rs             # The control messages: their buffer, written for a send and read after
 │                          # a read, and the flags of the calls (the unsafe code of CMSG_*)
-├── credentials.rs         # [Linux, Android] Credentials, which go along with a message, and
-│                          # set_pass_credentials
+├── credentials.rs         # [Linux, Android] Credentials, which go along with a message
 ├── peer.rs                # peer_credentials and PeerCredentials, each platform its own way
-├── options.rs             # socket_type and SocketType, and on Linux and Android socket_domain,
-│                          # Domain, is_listening and set_pass_rights; the getsockopt that peer.rs
-│                          # and room.rs read through, and the setsockopt that credentials.rs sets
-│                          # through
+├── options.rs             # SocketType and, on Linux and Android, Domain: what the options of a
+│                          # socket tell; Socket::option and Socket::set_option, which read and
+│                          # set one
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
 ├── connect/mod.rs         # connect_nonblocking, connect_tcp_nonblocking and Connection: a
