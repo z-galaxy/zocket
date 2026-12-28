@@ -12,9 +12,7 @@
 
 mod address;
 mod connect;
-#[cfg(unix)]
-pub use connect::connect_nonblocking;
-pub use connect::{Connection, connect_tcp_nonblocking};
+pub use connect::Connection;
 #[cfg(unix)]
 mod control;
 #[cfg(any(target_os = "linux", target_os = "android"))]

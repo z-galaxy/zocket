@@ -16,9 +16,8 @@ Pass file descriptors and credentials over unix sockets, and connect sockets wit
 
 A process can pass another the file descriptors that it has open, of files, pipes, sockets and the
 like, and tell it who it is, along with the bytes that it writes to a unix socket between them: in
-the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stable API. zocket
-makes these calls on std's types. They are safe functions, or methods of a [`Socket`] that wraps the
-socket:
+the control messages of `sendmsg(2)` and `recvmsg(2)`, for which std has no stable API. [`Socket`]
+wraps a socket, such as one of std's, and has safe methods for these calls:
 
 * [`Socket::send`] sends a [`Message`]: bytes, and the file descriptors and credentials that go
   along with them. [`Socket::send_to`] sends one to the socket at an address, such as that of a
@@ -33,18 +32,24 @@ socket:
   another process passes, such as a service manager.
 * On Linux and Android, [`Socket::set_pass_fds`] has a socket refuse the file descriptors that its
   peer sends it.
-* [`connect_nonblocking`] connects a new non-blocking socket to a unix socket, without waiting for
-  the listener to accept the connection, so a listener that has stopped accepting can't block the
-  caller.
-* [`connect_tcp_nonblocking`] connects a new non-blocking TCP socket to an address, without waiting
-  for the connection to be made, which takes a round trip to the peer.
+
+A [`Connection`] is a new non-blocking socket that connects without waiting for its peer:
+
+* [`Connection::unix`] connects to a unix socket, without waiting for the listener to accept the
+  connection. So a listener that has stopped accepting can't block the caller.
+* [`Connection::tcp`] connects to an address over TCP, without waiting for the connection to be
+  made. That takes a round trip to the peer.
+
+A connection can still be under way when the caller gets it. One over TCP usually is. If
+[`Connection::under_way`] is set, the caller waits until the connection is made before it uses the
+socket.
 
 A call waits only as long as the socket does: on a non-blocking socket, it fails with
 [`WouldBlock`] if the socket isn't ready, and it is for the caller to wait until it is, with
 whatever async runtime it runs on, if any.
 
-zocket builds on unix, and on Windows and WASI's preview 2, where it has [`connect_tcp_nonblocking`]
-alone: elsewhere, it builds nothing.
+zocket builds on unix, and on Windows and WASI's preview 2, where it has [`Connection::tcp`] alone:
+elsewhere, it builds nothing.
 
 ## Example
 
@@ -82,6 +87,9 @@ assert_eq!(message.fds().len(), 1);
     https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.is_listening
 [`Socket::set_pass_fds`]:
     https://docs.rs/zocket/latest/zocket/struct.Socket.html#method.set_pass_fds
-[`connect_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_nonblocking.html
-[`connect_tcp_nonblocking`]: https://docs.rs/zocket/latest/zocket/fn.connect_tcp_nonblocking.html
+[`Connection`]: https://docs.rs/zocket/latest/zocket/struct.Connection.html
+[`Connection::unix`]: https://docs.rs/zocket/latest/zocket/struct.Connection.html#method.unix
+[`Connection::tcp`]: https://docs.rs/zocket/latest/zocket/struct.Connection.html#method.tcp
+[`Connection::under_way`]:
+    https://docs.rs/zocket/latest/zocket/struct.Connection.html#structfield.under_way
 [`WouldBlock`]: https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.WouldBlock

@@ -23,19 +23,19 @@ did that in a way of their own; zocket is the one implementation that they share
 * `Socket::socket_type` tells the type of a socket, and on Linux and Android `Socket::domain` tells
   its domain and `Socket::is_listening` whether it is listening. busd checks these of the socket
   that systemd passes it.
-* `connect_nonblocking` connects to a unix socket without waiting for the listener to accept the
+* `Connection::unix` connects to a unix socket without waiting for the listener to accept the
   connection. busd uses it to tell a stale socket file from one that another bus listens on, and
   zruntime to connect its async unix streams.
-* `connect_tcp_nonblocking` connects a TCP socket without waiting for the connection to be made.
-  zruntime uses it to connect its async TCP streams.
+* `Connection::tcp` connects a TCP socket without waiting for the connection to be made. zruntime
+  uses it to connect its async TCP streams.
 
 Its API is about sockets alone, as its name says: what isn't goes elsewhere. It is synchronous and
 makes each call on the socket as it is: on a non-blocking socket, a call that would block fails with
 `WouldBlock`, which the caller waits out, with whatever async runtime it runs on. The crate depends
 on libc alone, whose `msghdr` and `cmsghdr` it fills and reads itself, and on windows-sys instead on
 Windows, for Winsock. It builds on unix, and on Windows and WASI's preview 2, where it has
-`connect_tcp_nonblocking` alone (and `Connection`, which it returns): elsewhere, such as on WASI's
-preview 1, which can't make a socket, it builds nothing.
+`Connection::tcp` alone: elsewhere, such as on WASI's preview 1, which can't make a socket, it
+builds nothing.
 
 It is a single crate at the repository root — not a workspace.
 
@@ -103,16 +103,16 @@ src/
 │                          # set one
 ├── ids.rs                 # Uid, Gid and Pid, the IDs of users, groups and processes that the
 │                          # credentials hold
-├── connect/mod.rs         # connect_nonblocking, connect_tcp_nonblocking and Connection: a
-│                          # connection that waits for no listener, or over TCP for no round trip
+├── connect/mod.rs         # Connection: one that waits for no listener, or over TCP for no round
+│                          # trip
 ├── connect/posix.rs       # [unix, WASI] StreamSocket, which connects through the C library
 ├── connect/windows.rs     # [Windows] StreamSocket, which connects through Winsock; std starts it
 ├── address.rs             # Address: one of std's addresses as the calls of the platform take it,
 │                          # such as a sockaddr_un
 ├── tests/mod.rs           # The unit tests, on sockets of the test process
-├── tests/tcp.rs           # Those of connect_tcp_nonblocking, on every platform that has it
+├── tests/tcp.rs           # Those of Connection::tcp, on every platform that has it
 ├── tests/unix/mod.rs      # [unix] Those of unix sockets: their reads and writes
-├── tests/unix/connect.rs  # Those of connect_nonblocking
+├── tests/unix/connect.rs  # Those of Connection::unix
 ├── tests/unix/message.rs  # Those of what a Message holds
 ├── tests/unix/options.rs  # Those of the options of a socket
 ├── tests/unix/peer.rs     # Those of the credentials of a peer, on the platforms that tell them
@@ -167,13 +167,13 @@ On Linux, a read on a unix stream socket whose peer closed with bytes of ours un
 input. The reset of a TCP connection can lose bytes that the peer sent, so there `Socket::recv`
 fails with the error.
 
-`connect_nonblocking` makes its socket as std makes its own, close-on-exec and with `SO_NOSIGPIPE`
-set where std sets it, and hands out a connection that the platform leaves under way (`EINPROGRESS`)
-for the caller to wait out, as it does a send that would block, and says so
-(`Connection::under_way`): asking the socket for its peer afterwards can't tell such a connection
-from one that was made, as one that was made may have ended already, its peer gone.
-`connect_tcp_nonblocking` makes its socket the same way, and on Windows as std makes its own:
-through `WSASocketW`, as a handle that no child process inherits. Winsock has to be started before a
+`Connection::unix` makes its socket as std makes its own: close-on-exec, and with `SO_NOSIGPIPE` set
+where std sets it. The platform may leave the connection under way (`EINPROGRESS`). It is then for
+the caller to wait it out, like a send that would block. `Connection::under_way` tells the caller
+whether it is. The peer of the socket doesn't tell that: a connection under way has none yet, and
+one that was made has none anymore if the peer is gone already.
+`Connection::tcp` makes its socket the same way, and on Windows as std makes its own: through
+`WSASocketW`, as a handle that no child process inherits. Winsock has to be started before a
 socket is made, and std starts it once, as it makes its first socket: `WSAStartup` is unsafe to call
 from two threads at once on Wine, so std alone may call it, and zocket has it do so by making a
 socket of std's own before its first, as mio does.
