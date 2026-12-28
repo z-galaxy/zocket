@@ -286,8 +286,9 @@ where
     /// holds no credentials of a peer. A socket that isn't connected holds none. Neither does a
     /// socket of datagrams that `connect(2)` connected. The error is then `ENOTCONN`
     /// ([`io::ErrorKind::NotConnected`]) or `EINVAL`, depending on the platform and on the type of
-    /// the socket. On a platform that the table above doesn't list, this fails with an
-    /// [`io::ErrorKind::Unsupported`] error.
+    /// the socket. For a socket of datagrams on DragonFly, it is `EOPNOTSUPP`
+    /// ([`io::ErrorKind::Unsupported`]). On a platform that the table above doesn't list, this
+    /// fails with an [`io::ErrorKind::Unsupported`] error.
     ///
     /// # Example
     ///

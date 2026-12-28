@@ -126,11 +126,14 @@ fn a_socket_with_no_peer_has_no_credentials() {
     let client = UnixDatagram::unbound().unwrap();
     client.connect(&path).unwrap();
     let e = Socket::new(&client).peer_credentials().unwrap_err();
-    // OpenBSD fails with ENOTCONN whatever the type of the socket.
-    #[cfg(not(target_os = "openbsd"))]
+    // OpenBSD fails with ENOTCONN whatever the type of the socket. DragonFly fails with EOPNOTSUPP
+    // for any socket of datagrams.
+    #[cfg(not(any(target_os = "openbsd", target_os = "dragonfly")))]
     assert_eq!(e.raw_os_error(), Some(libc::EINVAL), "{e}");
     #[cfg(target_os = "openbsd")]
     assert_eq!(e.raw_os_error(), Some(libc::ENOTCONN), "{e}");
+    #[cfg(target_os = "dragonfly")]
+    assert_eq!(e.raw_os_error(), Some(libc::EOPNOTSUPP), "{e}");
 }
 
 /// On Linux, the supplementary groups of this process, in ascending order.
