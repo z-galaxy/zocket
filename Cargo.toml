@@ -21,7 +21,6 @@ exclude = [
     ".gitignore",
     "AGENTS.md",
     "CLAUDE.md",
-    "release-plz.toml",
 ]
 
 [package.metadata.docs.rs]
