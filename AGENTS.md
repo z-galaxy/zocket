@@ -202,8 +202,8 @@ file is a binary of its own, which runs in a process of its own.
   [`emojis.json`](https://raw.githubusercontent.com/zeenix/gimoji/refs/heads/main/emojis.json)
   rather than typing it: some end with an invisible variation selector (U+FE0F), and commitlint
   fails CI where the summary line doesn't start with one of them, byte for byte.
-- **Changelog**: `CHANGELOG.md` is managed by [release-plz] — do **not** hand-edit it. Write a
-  good commit message and release-plz will generate the entry at release time.
+- **Changelog**: `CHANGELOG.md` only changes in the commit of a release: do **not** edit it
+  otherwise. The entries of a release are written from the commit messages, so write good ones.
 - **Changelog-skip trailer**: end a commit message with a `Changelog: skip` git trailer to keep it
   out of the user-facing changelog (use for AI-workflow artifacts such as design docs and
   implementation plans).
@@ -217,5 +217,3 @@ file is a binary of its own, which runs in a process of its own.
   pages.
 - **Dependencies**: libc alone, and windows-sys on Windows; the crate is meant to be pulled in by
   zbus, busd, zlink, zoter and zruntime.
-
-[release-plz]: https://release-plz.ieni.dev/
